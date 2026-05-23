@@ -31,9 +31,9 @@ mod backend;
 mod compute;
 mod context;
 mod graph;
-mod ops;
+pub mod ops;
 mod tensor;
-mod types;
+pub mod types;
 
 pub use backend::*;
 pub use compute::*;

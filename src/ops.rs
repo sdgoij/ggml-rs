@@ -34,6 +34,8 @@ pub fn abs(a: &Tensor) -> Tensor {
 /// Element-wise sign
 pub fn sgn(a: &Tensor) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Unary;
+    result.op_params[0] = UnaryOp::Sign as i32;
     result
 }
 
@@ -101,6 +103,34 @@ pub fn silu(a: &Tensor) -> Tensor {
     result
 }
 
+// ============================================================================
+// GLU (Gated Linear Unit) operations
+// ============================================================================
+
+/// ReGLU (Rectified GLU)
+pub fn reglu(a: &Tensor) -> Tensor {
+    let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::GLU;
+    result.op_params[0] = crate::types::GLUOp::REGLU as i32;
+    result
+}
+
+/// GEGLU (Gated EXponential Linear Unit)
+pub fn geglu(a: &Tensor) -> Tensor {
+    let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::GLU;
+    result.op_params[0] = crate::types::GLUOp::GEGLU as i32;
+    result
+}
+
+/// SwiGLU (Swish GLU)
+pub fn swiglu(a: &Tensor) -> Tensor {
+    let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::GLU;
+    result.op_params[0] = crate::types::GLUOp::SWIGLU as i32;
+    result
+}
+
 /// Element-wise exp
 pub fn exp(a: &Tensor) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
@@ -112,36 +142,48 @@ pub fn exp(a: &Tensor) -> Tensor {
 /// Element-wise exp(x) - 1
 pub fn expm1(a: &Tensor) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Unary;
+    result.op_params[0] = UnaryOp::ExpM1 as i32;
     result
 }
 
 /// Element-wise softplus
 pub fn softplus(a: &Tensor) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Unary;
+    result.op_params[0] = UnaryOp::Softplus as i32;
     result
 }
 
 /// Element-wise floor
 pub fn floor(a: &Tensor) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Unary;
+    result.op_params[0] = UnaryOp::Floor as i32;
     result
 }
 
 /// Element-wise ceil
 pub fn ceil(a: &Tensor) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Unary;
+    result.op_params[0] = UnaryOp::Ceil as i32;
     result
 }
 
 /// Element-wise round
 pub fn round(a: &Tensor) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Unary;
+    result.op_params[0] = UnaryOp::Round as i32;
     result
 }
 
 /// Element-wise trunc
 pub fn trunc(a: &Tensor) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Unary;
+    result.op_params[0] = UnaryOp::Trunc as i32;
     result
 }
 
@@ -382,6 +424,18 @@ pub fn reshape(a: &Tensor, b: &Tensor) -> Tensor {
     result
 }
 
+// ============================================================================
+// View and get/set rows operations
+// ============================================================================
+
+/// Get rows from a tensor using indices
+pub fn get_rows(a: &Tensor, b: &Tensor) -> Tensor {
+    let ne = [a.ne[0], b.ne[0], 0, 0];
+    let mut result = Tensor::new(a.type_, &ne);
+    result.op = Op::GetRows;
+    result
+}
+
 /// Reshape to 1D
 pub fn reshape_1d(a: &Tensor, ne0: i64) -> Tensor {
     let ne = [ne0, 0, 0, 0];
@@ -484,6 +538,9 @@ pub fn scale_inplace(a: &Tensor, s: f32) -> Tensor {
 /// Scale and bias: result = s * a + b
 pub fn scale_bias(a: &Tensor, s: f32, b: f32) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Scale;
+    result.op_params[0] = s.to_bits() as i32;
+    result.op_params[1] = b.to_bits() as i32;
     result
 }
 
@@ -546,14 +603,23 @@ pub fn repeat(a: &Tensor, b: &Tensor) -> Tensor {
 }
 
 /// Concatenate two tensors along a dimension
-pub fn concat(_a: &Tensor, _b: &Tensor, _dim: i32) -> Tensor {
-    Tensor::new(Type::F32, &[0, 0, 0, 0])
+pub fn concat(a: &Tensor, b: &Tensor, _dim: i32) -> Tensor {
+    let ne = a.ne;
+    let mut result = Tensor::new(a.type_, &ne);
+    result.op = Op::Concat;
+    result
 }
 
 /// Arange operation
+/// Create an arange tensor [start, stop) with step
 pub fn arange(start: f32, stop: f32, step: f32) -> Tensor {
-    let ne = [((stop - start) / step) as i64, 0, 0, 0];
-    let mut result = Tensor::new(Type::F32, &ne);
+    // Calculate number of elements, handling both positive and negative step
+    let ne = if step > 0.0 {
+        ((stop - start) / step).ceil().max(0.0) as i64
+    } else {
+        ((start - stop) / (-step)).floor() as i64 + 1
+    };
+    let mut result = Tensor::new(Type::F32, &[ne, 0, 0, 0]);
     result.op = Op::Arange;
     result
 }
@@ -583,28 +649,311 @@ pub fn fill(a: &Tensor, value: f32) -> Tensor {
 }
 
 /// Pad tensor
-pub fn pad(_a: &Tensor, _padding: &[i64; 8]) -> Tensor {
-    Tensor::new(Type::F32, &[0, 0, 0, 0])
+pub fn pad(a: &Tensor, _padding: &[i64; 8]) -> Tensor {
+    let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Pad;
+    result
 }
 
 /// Pad with reflection along 1D
-pub fn pad_reflect_1d(_a: &Tensor, _padding: &[i64; 2]) -> Tensor {
-    Tensor::new(Type::F32, &[0, 0, 0, 0])
+pub fn pad_reflect_1d(a: &Tensor, _padding: &[i64; 2]) -> Tensor {
+    let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::PadReflect1D;
+    result
 }
 
 /// Roll tensor
-pub fn roll(_a: &Tensor, _shifts: &[i64; 4]) -> Tensor {
-    Tensor::new(Type::F32, &[0, 0, 0, 0])
+pub fn roll(a: &Tensor, _shifts: &[i64; 4]) -> Tensor {
+    let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::Roll;
+    result
 }
 
 /// Upscale tensor (nearest neighbor interpolation)
-pub fn upscale(_a: &Tensor, _scale: i32) -> Tensor {
-    Tensor::new(Type::F32, &[0, 0, 0, 0])
+pub fn upscale(a: &Tensor, scale: i32, _mode: crate::types::ScaleMode, _transpose: bool) -> Tensor {
+    let ne = [a.ne[0] * scale as i64, a.ne[1] * scale as i64, 0, 0];
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::Upscale;
+    result
+}
+
+/// Interpolate tensor with specified dimensions and mode
+pub fn interpolate(
+    _a: &Tensor,
+    _ne0: i64,
+    _ne1: i64,
+    _ne2: i64,
+    _ne3: i64,
+    _mode: crate::types::ScaleMode,
+) -> Tensor {
+    let ne = [_ne0, _ne1, _ne2, _ne3];
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::Interpolate;
+    result
 }
 
 /// 2D pooling
-pub fn pool_2d(_a: &Tensor, _ksize: i32, _stride: i32, _padding: i32) -> Tensor {
-    Tensor::new(Type::F32, &[0, 0, 0, 0])
+pub fn pool_2d(
+    a: &Tensor,
+    _ksize_h: i32,
+    _ksize_w: i32,
+    _stride_h: i32,
+    _stride_w: i32,
+    _padding_h: i32,
+    _padding_w: i32,
+) -> Tensor {
+    let k_h = _ksize_h as i64;
+    let k_w = _ksize_w as i64;
+    let s_h = _stride_h as i64;
+    let s_w = _stride_w as i64;
+    let p_h = _padding_h as i64;
+    let p_w = _padding_w as i64;
+    let ne = [
+        (a.ne[0] - k_h + 2 * p_h) / s_h + 1,
+        (a.ne[1] - k_w + 2 * p_w) / s_w + 1,
+        a.ne[2],
+        a.ne[3],
+    ];
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::Pool2D;
+    result
+}
+
+// ============================================================================
+// Timestep embedding
+// ============================================================================
+
+/// Sinusoidal timestep embedding for diffusion models
+pub fn timestep_embedding(t: &Tensor, dim: i64, _max_period: i64) -> Tensor {
+    let ne = [dim, t.ne[0], 0, 0];
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::TimestepEmbedding;
+    result
+}
+
+// ============================================================================
+// Optimizer operations
+// ============================================================================
+
+/// AdamW optimizer step
+pub fn opt_step_adamw(
+    _param: &mut Tensor,
+    _grad: &Tensor,
+    _grad_m: &Tensor,
+    _grad_v: &Tensor,
+    _lr: f32,
+    _beta1: f32,
+    _beta2: f32,
+    _eps: f32,
+    _weight_decay: f32,
+    _adamw: i32,
+    _decay_time: bool,
+) -> Tensor {
+    let ne = _param.ne;
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::OptStepAdamW;
+    result
+}
+
+/// SGD optimizer step
+pub fn opt_step_sgd(
+    _param: &mut Tensor,
+    _grad: &Tensor,
+    _lr: f32,
+    _momentum: bool,
+    _decay: f32,
+    _weight_decay: bool,
+) -> Tensor {
+    let ne = _param.ne;
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::OptStepSGD;
+    result
+}
+
+// ============================================================================
+// Arange with type parameter
+// ============================================================================
+
+/// Create an arange tensor with the specified type
+pub fn arange_type(_dtype: Type, start: f32, stop: f32, step: f32) -> Tensor {
+    // Calculate number of elements
+    // arange(start, stop, step) produces values: start, start+step, ..., while values <= stop (for step > 0)
+    let ne = if step > 0.0 {
+        // Positive step: (stop - start) / step, rounded up
+        ((stop - start) / step).ceil().max(0.0) as i64
+    } else {
+        // Negative step: (start - stop) / (-step) + 1
+        ((start - stop) / (-step)).floor() as i64 + 1
+    };
+    let mut result = Tensor::new(_dtype, &[ne, 0, 0, 0]);
+    result.op = Op::Arange;
+    result
+}
+
+// ============================================================================
+// 1D Convolution
+// ============================================================================
+
+/// 1D convolution
+pub fn conv_1d(
+    _input: &Tensor,
+    _kernel: &Tensor,
+    _stride: i32,
+    _padding: i32,
+    _dilation: i32,
+) -> Tensor {
+    let ne = _kernel.ne;
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::Conv2D; // Using Conv2D as 1D conv is similar
+    result
+}
+
+/// 1D depthwise convolution
+pub fn conv_1d_dw(
+    _input: &Tensor,
+    _kernel: &Tensor,
+    _stride: i32,
+    _padding: i32,
+    _dilation: i32,
+) -> Tensor {
+    let ne = _kernel.ne;
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::Conv2DDW;
+    result
+}
+
+// ============================================================================
+// 2D Convolution
+// ============================================================================
+
+/// 2D convolution
+pub fn conv_2d(
+    _input: &Tensor,
+    _kernel: &Tensor,
+    _stride_h: i32,
+    _stride_w: i32,
+    _padding_h: i32,
+    _padding_w: i32,
+    _dilation_h: i32,
+    _dilation_w: i32,
+    _cwhn: bool,
+) -> Tensor {
+    let ne = _kernel.ne;
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::Conv2D;
+    result
+}
+
+/// 2D depthwise convolution
+pub fn conv_2d_dw(
+    _input: &Tensor,
+    _kernel: &Tensor,
+    _stride: i32,
+    _padding: i32,
+    _dilation: i32,
+    _cwhn: bool,
+) -> Tensor {
+    let ne = _kernel.ne;
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::Conv2DDW;
+    result
+}
+
+// ============================================================================
+// 3D Convolution
+// ============================================================================
+
+/// 3D convolution
+pub fn conv_3d(
+    _input: &Tensor,
+    _kernel: &Tensor,
+    _stride_d: i32,
+    _stride_h: i32,
+    _stride_w: i32,
+    _padding_d: i32,
+    _padding_h: i32,
+    _padding_w: i32,
+    _dilation_d: i32,
+    _dilation_h: i32,
+    _dilation_w: i32,
+) -> Tensor {
+    let ne = _kernel.ne;
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::Conv3D;
+    result
+}
+
+// ============================================================================
+// Transpose Convolution
+// ============================================================================
+
+/// 1D transpose convolution
+pub fn conv_transpose_1d(
+    _input: &Tensor,
+    _kernel: &Tensor,
+    _stride: i64,
+    _padding: i64,
+    _dilation: i64,
+) -> Tensor {
+    let ne = [
+        _input.ne[0] * _stride - 2 * _padding + (_kernel.ne[0] - 1) * _dilation + 1,
+        0,
+        0,
+        0,
+    ];
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::ConvTranspose1D;
+    result
+}
+
+/// 2D transpose convolution
+pub fn conv_transpose_2d(_input: &Tensor, _kernel: &Tensor, _stride: i64, _dtype: Type) -> Tensor {
+    let ne = [_input.ne[0] * _stride, _input.ne[1] * _stride, 0, 0];
+    let mut result = Tensor::new(_dtype, &ne);
+    result.op = Op::ConvTranspose2D;
+    result
+}
+
+// ============================================================================
+// Im2Col
+// ============================================================================
+
+/// 2D im2col operation
+pub fn im2col(
+    _input: &Tensor,
+    _kernel: &Tensor,
+    _stride_h: i32,
+    _stride_w: i32,
+    _padding_h: i32,
+    _padding_w: i32,
+    _dilation_h: i32,
+    _dilation_w: i32,
+    _is_2d: bool,
+) -> Tensor {
+    let mut result = Tensor::new(Type::F32, &[0, 0, 0, 0]);
+    result.op = Op::Im2Col;
+    result
+}
+
+/// 3D im2col operation
+pub fn im2col_3d(
+    _input: &Tensor,
+    _kernel: &Tensor,
+    _stride_d: i32,
+    _stride_h: i32,
+    _stride_w: i32,
+    _padding_d: i32,
+    _padding_h: i32,
+    _padding_w: i32,
+    _dilation_d: i32,
+    _dilation_h: i32,
+    _dilation_w: i32,
+    _ic: i32,
+    _is_2d: bool,
+) -> Tensor {
+    let mut result = Tensor::new(Type::F32, &[0, 0, 0, 0]);
+    result.op = Op::Im2Col3D;
+    result
 }
 
 #[cfg(test)]

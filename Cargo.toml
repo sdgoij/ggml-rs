@@ -23,3 +23,6 @@ q8 = []  # Enable quantization types Q4_0, Q8_0, etc.
 f16 = []  # Enable half-precision float support
 cpu = []  # Enable CPU backend
 gpu = []  # Enable GPU backend (CUDA, Metal, etc.)
+
+[dev-dependencies]
+rand = "0.8"

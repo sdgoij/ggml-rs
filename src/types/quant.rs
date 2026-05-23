@@ -24,7 +24,7 @@ unsafe impl Pod for BlockQ4_0 {}
 unsafe impl Zeroable for BlockQ4_0 {}
 
 impl BlockQ4_0 {
-    pub const SIZE: usize = 18; // 2 + 16 bytes
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32; // Number of values per block
 }
 
@@ -45,7 +45,7 @@ unsafe impl Pod for BlockQ4_1 {}
 unsafe impl Zeroable for BlockQ4_1 {}
 
 impl BlockQ4_1 {
-    pub const SIZE: usize = 20; // 2 + 2 + 16 bytes
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
 }
 
@@ -68,7 +68,7 @@ unsafe impl Pod for BlockQ5_0 {}
 unsafe impl Zeroable for BlockQ5_0 {}
 
 impl BlockQ5_0 {
-    pub const SIZE: usize = 24; // 2 + 1 + 16 + 3 padding
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
 }
 
@@ -93,7 +93,7 @@ unsafe impl Pod for BlockQ5_1 {}
 unsafe impl Zeroable for BlockQ5_1 {}
 
 impl BlockQ5_1 {
-    pub const SIZE: usize = 26; // 2 + 2 + 1 + 16 + 3 padding
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
 }
 
@@ -112,7 +112,7 @@ unsafe impl Pod for BlockQ8_0 {}
 unsafe impl Zeroable for BlockQ8_0 {}
 
 impl BlockQ8_0 {
-    pub const SIZE: usize = 258; // 2 + 256 bytes
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 256;
 }
 
@@ -133,7 +133,7 @@ unsafe impl Pod for BlockQ8_1 {}
 unsafe impl Zeroable for BlockQ8_1 {}
 
 impl BlockQ8_1 {
-    pub const SIZE: usize = 260; // 2 + 2 + 256 bytes
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 256;
 }
 
@@ -291,7 +291,7 @@ unsafe impl Pod for BlockQ8_K {}
 unsafe impl Zeroable for BlockQ8_K {}
 
 impl BlockQ8_K {
-    pub const SIZE: usize = 2 + 2 + 12 + 256 + 1; // = 273
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 256;
 }
 
@@ -438,7 +438,7 @@ unsafe impl Pod for BlockIQ4NL {}
 unsafe impl Zeroable for BlockIQ4NL {}
 
 impl BlockIQ4NL {
-    pub const SIZE: usize = 34;
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
 }
 
@@ -476,7 +476,7 @@ unsafe impl Pod for BlockTQ1_0 {}
 unsafe impl Zeroable for BlockTQ1_0 {}
 
 impl BlockTQ1_0 {
-    pub const SIZE: usize = 18;
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
 }
 
@@ -492,7 +492,7 @@ unsafe impl Pod for BlockTQ2_0 {}
 unsafe impl Zeroable for BlockTQ2_0 {}
 
 impl BlockTQ2_0 {
-    pub const SIZE: usize = 18;
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
 }
 

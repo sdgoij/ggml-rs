@@ -79,7 +79,7 @@ impl Tensor {
                 // For quantized types
                 nb[0] = type_size;
                 nb[1] = (nb[0] / block_size * ne[0] as usize) + (nb[0] % block_size);
-                for i in 2..=n_dims {
+                for i in 2..n_dims.min(MAX_DIMS) {
                     if ne[i - 1] > 0 {
                         nb[i] = nb[i - 1] * ne[i - 1] as usize;
                     }
@@ -87,7 +87,7 @@ impl Tensor {
             } else {
                 // For non-quantized types
                 nb[0] = type_size;
-                for i in 1..=n_dims {
+                for i in 1..n_dims.min(MAX_DIMS) {
                     if ne[i - 1] > 0 {
                         nb[i] = nb[i - 1] * ne[i - 1] as usize;
                     }

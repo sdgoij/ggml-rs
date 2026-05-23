@@ -89,23 +89,23 @@ impl Type {
             Type::BF16 => 1,
             Type::I8 | Type::I16 | Type::I32 | Type::I64 => 1,
             Type::F64 => 1,
-            // Q4_0: 32 values per block
+            // Q4_0, Q4_1, Q5_0, Q5_1: 32 values per block
             Type::Q4_0
             | Type::Q4_1
             | Type::Q5_0
             | Type::Q5_1
-            | Type::Q4_K
-            | Type::Q5_K
             | Type::IQ4NL
             | Type::IQ4XS
             | Type::Q1_0 => 32,
-            // Q8_0, Q8_1: 256 values per block (K-type) or 256 (standard)
-            Type::Q8_0
-            | Type::Q8_1
-            | Type::Q2_K
+            // K-quants and others: 256 values per block
+            Type::Q2_K
             | Type::Q3_K
+            | Type::Q4_K
+            | Type::Q5_K
             | Type::Q6_K
             | Type::Q8_K
+            | Type::Q8_0
+            | Type::Q8_1
             | Type::IQ2XXS
             | Type::IQ2XS
             | Type::IQ3XXS
@@ -376,6 +376,8 @@ pub enum Op {
     Pool2DBack,
     /// Upscale
     Upscale,
+    /// Interpolate
+    Interpolate,
     /// Pad
     Pad,
     /// Reflect 1D pad
@@ -511,6 +513,7 @@ impl Op {
             Op::Pool2D => "pool_2d",
             Op::Pool2DBack => "pool_2d_back",
             Op::Upscale => "upscale",
+            Op::Interpolate => "interpolate",
             Op::Pad => "pad",
             Op::PadReflect1D => "pad_reflect_1d",
             Op::Roll => "roll",
@@ -613,6 +616,7 @@ impl Op {
             Op::Pool2D => "pool2d",
             Op::Pool2DBack => "pool2d_b",
             Op::Upscale => "upscale",
+            Op::Interpolate => "interpolate",
             Op::Pad => "pad",
             Op::PadReflect1D => "pad_r1d",
             Op::Roll => "roll",
@@ -851,6 +855,92 @@ pub enum TriType {
     LowerDiag = 2,
     /// Lower triangular without diagonal
     Lower = 3,
+}
+
+// ============================================================================
+// Pool operations
+// ============================================================================
+
+/// Pooling operation types
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum PoolOp {
+    /// Max pooling
+    Max = 0,
+    /// Average pooling
+    Avg = 1,
+}
+
+impl PoolOp {
+    /// Get the operation name
+    pub fn name(self) -> &'static str {
+        match self {
+            PoolOp::Max => "max",
+            PoolOp::Avg => "avg",
+        }
+    }
+}
+
+// ============================================================================
+// Scale/Interpolation modes
+// ============================================================================
+
+bitflags! {
+    /// Scale mode flags for interpolation operations
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct ScaleMode: u32 {
+        /// Nearest neighbor interpolation
+        const Nearest = 0;
+        /// Bilinear interpolation
+        const Bilinear = 1;
+        /// Align corners mode
+        const AlignCorners = 2;
+    }
+}
+
+// ============================================================================
+// Type conversions
+// ============================================================================
+
+/// Convert ggml_type string to Type enum
+pub fn type_from_str(s: &str) -> Option<Type> {
+    match s {
+        "F32" => Some(Type::F32),
+        "F16" => Some(Type::F16),
+        "Q4_0" => Some(Type::Q4_0),
+        "Q4_1" => Some(Type::Q4_1),
+        "Q5_0" => Some(Type::Q5_0),
+        "Q5_1" => Some(Type::Q5_1),
+        "Q8_0" => Some(Type::Q8_0),
+        "Q8_1" => Some(Type::Q8_1),
+        "Q2_K" => Some(Type::Q2_K),
+        "Q3_K" => Some(Type::Q3_K),
+        "Q4_K" => Some(Type::Q4_K),
+        "Q5_K" => Some(Type::Q5_K),
+        "Q6_K" => Some(Type::Q6_K),
+        "Q8_K" => Some(Type::Q8_K),
+        "IQ2XXS" => Some(Type::IQ2XXS),
+        "IQ2XS" => Some(Type::IQ2XS),
+        "IQ3XXS" => Some(Type::IQ3XXS),
+        "IQ1S" => Some(Type::IQ1S),
+        "IQ4NL" => Some(Type::IQ4NL),
+        "IQ3S" => Some(Type::IQ3S),
+        "IQ2S" => Some(Type::IQ2S),
+        "IQ4XS" => Some(Type::IQ4XS),
+        "I8" => Some(Type::I8),
+        "I16" => Some(Type::I16),
+        "I32" => Some(Type::I32),
+        "I64" => Some(Type::I64),
+        "F64" => Some(Type::F64),
+        "IQ1M" => Some(Type::IQ1M),
+        "BF16" => Some(Type::BF16),
+        "TQ1_0" => Some(Type::TQ1_0),
+        "TQ2_0" => Some(Type::TQ2_0),
+        "MXFP4" => Some(Type::MXFP4),
+        "NVFP4" => Some(Type::NVFP4),
+        "Q1_0" => Some(Type::Q1_0),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
