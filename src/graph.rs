@@ -213,6 +213,146 @@ pub fn build_forward_expand(graph: &mut Graph, tensor: *mut Tensor) -> Result<()
     graph.add_node(Box::into_raw(Box::new(GraphNode::new(tensor, Op::None))))
 }
 
+/// Build forward graph from all inputs to a target tensor
+pub fn build_forward_forward(
+    graph: &mut Graph,
+    targets: &[*mut Tensor],
+    target_count: usize,
+) -> Result<(), &'static str> {
+    for target in targets.iter().take(target_count) {
+        build_forward(graph, *target)?;
+    }
+    Ok(())
+}
+
+/// Build forward graph for all tensors up to a target
+pub fn build_forward_all(graph: &mut Graph, target: *mut Tensor) -> Result<(), &'static str> {
+    build_forward(graph, target)
+}
+
+/// Evaluate the computation graph
+pub fn graph_compute(_graph: &mut Graph, _n_threads: usize) -> Result<(), crate::Status> {
+    // TODO: Implement graph execution
+    Ok(())
+}
+
+/// Free the graph plan
+pub fn graph_plan_free(_plan: &mut GraphPlan) {
+    _plan.free_work();
+}
+
+/// Get the number of work buffers needed
+pub fn graph_plan_work_size(_graph: &Graph) -> usize {
+    // TODO: Calculate work buffer size
+    0
+}
+
+/// Create graph plan
+pub fn graph_plan(_graph: &Graph, _n_threads: usize) -> GraphPlan {
+    GraphPlan::new(0, None)
+}
+
+/// Get first tensor from context (already exists as get_first_tensor, expose as function)
+pub fn get_first_tensor_fn(ctx: &crate::context::Context) -> *const Tensor {
+    ctx.get_first_tensor()
+}
+
+/// Get next tensor from context (already exists as get_next_tensor, expose as function)
+pub fn get_next_tensor_fn(ctx: &crate::context::Context, tensor: *const Tensor) -> *const Tensor {
+    ctx.get_next_tensor(tensor)
+}
+
+/// Get tensor by name from context
+pub fn get_tensor_by_name(ctx: &crate::context::Context, name: &str) -> *const Tensor {
+    ctx.get_tensor(name)
+}
+
+/// Check if tensor is scalar
+pub fn is_scalar(tensor: &Tensor) -> bool {
+    tensor.is_scalar()
+}
+
+/// Check if tensor is empty
+pub fn is_empty(tensor: &Tensor) -> bool {
+    tensor.is_empty()
+}
+
+/// Check if tensor is vector
+pub fn is_vector(tensor: &Tensor) -> bool {
+    tensor.is_vector()
+}
+
+/// Check if tensor is matrix
+pub fn is_matrix(tensor: &Tensor) -> bool {
+    tensor.is_matrix()
+}
+
+/// Check if tensor is 3D
+pub fn is_3d(tensor: &Tensor) -> bool {
+    tensor.is_3d()
+}
+
+/// Get number of dimensions
+pub fn n_dims(tensor: &Tensor) -> i32 {
+    tensor.n_dims() as i32
+}
+
+/// Get number of elements
+pub fn nelements(tensor: &Tensor) -> i64 {
+    tensor.nelements()
+}
+
+/// Get number of rows
+pub fn nrows(tensor: &Tensor) -> i64 {
+    tensor.nrows()
+}
+
+/// Get size in bytes
+pub fn nbytes(tensor: &Tensor) -> usize {
+    tensor.nbytes()
+}
+
+/// Get size in bytes padded
+pub fn nbytes_pad(tensor: &Tensor) -> usize {
+    tensor.nbytes_pad()
+}
+
+/// Get block size
+pub fn block_size(_type: crate::Type) -> usize {
+    _type.block_size()
+}
+
+/// Get type size
+pub fn type_size(_type: crate::Type) -> usize {
+    _type.type_size()
+}
+
+/// Get element size
+pub fn element_size(tensor: &Tensor) -> usize {
+    tensor.type_.type_size()
+}
+
+/// Check if tensor type is quantized
+pub fn is_quantized(_type: crate::Type) -> bool {
+    _type.is_quantized()
+}
+
+/// Check if tensors have the same shape
+pub fn are_same_shape(t0: &Tensor, t1: &Tensor) -> bool {
+    Tensor::are_same_shape(t0, t1)
+}
+
+/// Check if tensors have the same stride
+pub fn are_same_stride(t0: &Tensor, t1: &Tensor) -> bool {
+    Tensor::are_same_stride(t0, t1)
+}
+
+/// Check if tensor can be repeated
+pub fn can_repeat(t0: &Tensor, t1: &Tensor) -> bool {
+    // Check if t0 can be repeated to match t1's shape
+    t0.n_dims() <= t1.n_dims() && (0..t0.n_dims()).all(|i| t0.ne[i] == 1 || t0.ne[i] == t1.ne[i])
+}
+
 /// Create a new graph from a context
 pub fn new_graph(ctx: &crate::context::Context) -> Graph {
     Graph::new()

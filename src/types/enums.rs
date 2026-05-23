@@ -7,6 +7,7 @@ use bitflags::bitflags;
 // ============================================================================
 
 /// Tensor data types, matching the ggml_type enum
+#[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u32)]
 pub enum Type {
@@ -278,12 +279,16 @@ pub enum Op {
     Sin,
     /// Cosine
     Cos,
+    /// Reciprocal (1/x)
+    Recipro,
     /// Sum all elements
     Sum,
     /// Sum along rows
     SumRows,
     /// Cumulative sum
     Cumsum,
+    /// Cumulative max
+    Cummax,
     /// Mean along rows
     Mean,
     /// Argmax along rows
@@ -444,6 +449,10 @@ pub enum Op {
     OptStepSGD,
     /// Gated linear unit
     GLU,
+    /// Multiply-add (c = a*b + c)
+    MulAdd,
+    /// SinCos
+    SinCos,
 }
 
 impl Op {
@@ -464,9 +473,11 @@ impl Op {
             Op::Log => "log",
             Op::Sin => "sin",
             Op::Cos => "cos",
+            Op::Recipro => "recipro",
             Op::Sum => "sum",
             Op::SumRows => "sum_rows",
             Op::Cumsum => "cumsum",
+            Op::Cummax => "cummax",
             Op::Mean => "mean",
             Op::Argmax => "argmax",
             Op::CountEqual => "count_equal",
@@ -547,6 +558,8 @@ impl Op {
             Op::OptStepAdamW => "opt_step_adamw",
             Op::OptStepSGD => "opt_step_sgd",
             Op::GLU => "glu",
+            Op::MulAdd => "mul_add",
+            Op::SinCos => "sincos",
         }
     }
 
@@ -567,9 +580,11 @@ impl Op {
             Op::Log => "ln",
             Op::Sin => "sin",
             Op::Cos => "cos",
+            Op::Recipro => "recip",
             Op::Sum => "∑",
             Op::SumRows => "∑r",
             Op::Cumsum => "cumsum",
+            Op::Cummax => "cummax",
             Op::Mean => "mean",
             Op::Argmax => "argmax",
             Op::CountEqual => "count_eq",
@@ -591,28 +606,28 @@ impl Op {
             Op::Cont => "cont",
             Op::Reshape => "reshape",
             Op::View => "view",
-            Op::Permute => "perm",
-            Op::Transpose => "T",
-            Op::GetRows => "getrows",
-            Op::GetRowsBack => "getrows_b",
-            Op::SetRows => "setrows",
+            Op::Permute => "permute",
+            Op::Transpose => "transpose",
+            Op::GetRows => "get_rows",
+            Op::GetRowsBack => "get_rows_back",
+            Op::SetRows => "set_rows",
             Op::Diag => "diag",
-            Op::DiagMaskInf => "diag_inf",
-            Op::DiagMaskZero => "diag_zero",
+            Op::DiagMaskInf => "diag_mask_inf",
+            Op::DiagMaskZero => "diag_mask_zero",
             Op::Softmax => "softmax",
-            Op::SoftmaxBack => "softmax_b",
+            Op::SoftmaxBack => "softmax_back",
             Op::RoPE => "rope",
-            Op::RoPEBack => "rope_b",
+            Op::RoPEBack => "rope_back",
             Op::Clamp => "clamp",
-            Op::ConvTranspose1D => "convT1d",
+            Op::ConvTranspose1D => "conv_transpose_1d",
             Op::Im2Col => "im2col",
-            Op::Im2ColBack => "im2col_b",
+            Op::Im2ColBack => "im2col_back",
             Op::Im2Col3D => "im2col3d",
-            Op::Conv2D => "conv2d",
+            Op::Conv2D => "conv_2d",
             Op::Conv3D => "conv3d",
             Op::Conv2DDW => "conv2d_dw",
             Op::ConvTranspose2D => "convT2d",
-            Op::Pool1D => "pool1d",
+            Op::Pool1D => "pool_1d",
             Op::Pool2D => "pool2d",
             Op::Pool2DBack => "pool2d_b",
             Op::Upscale => "upscale",
@@ -650,6 +665,8 @@ impl Op {
             Op::OptStepAdamW => "adamw",
             Op::OptStepSGD => "sgd",
             Op::GLU => "glu",
+            Op::MulAdd => "mul_add",
+            Op::SinCos => "sincos",
         }
     }
 }
@@ -684,6 +701,7 @@ pub enum UnaryOp {
     Ceil,
     Round,
     Trunc,
+    Reciprocal,
 }
 
 impl UnaryOp {
@@ -711,6 +729,7 @@ impl UnaryOp {
             UnaryOp::Ceil => "ceil",
             UnaryOp::Round => "round",
             UnaryOp::Trunc => "trunc",
+            UnaryOp::Reciprocal => "recipro",
         }
     }
 }
@@ -855,6 +874,10 @@ pub enum TriType {
     LowerDiag = 2,
     /// Lower triangular without diagonal
     Lower = 3,
+    /// Lower triangular
+    LowerTri = 5,
+    /// Upper triangular
+    UpperTri = 6,
 }
 
 // ============================================================================
@@ -869,6 +892,8 @@ pub enum PoolOp {
     Max = 0,
     /// Average pooling
     Avg = 1,
+    /// 2D pooling backward
+    Pool2DBack = 2,
 }
 
 impl PoolOp {
@@ -877,7 +902,30 @@ impl PoolOp {
         match self {
             PoolOp::Max => "max",
             PoolOp::Avg => "avg",
+            PoolOp::Pool2DBack => "pool2d_back",
         }
+    }
+}
+
+// ============================================================================
+// Sort order for argsort
+// ============================================================================
+
+/// Sort order for argsort
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum SortOrder {
+    /// Ascending order (default)
+    Default = 0,
+    /// Descending order
+    Descending = 1,
+}
+
+/// Get the sort order name
+pub fn sort_order_name(order: SortOrder) -> &'static str {
+    match order {
+        SortOrder::Default => "default",
+        SortOrder::Descending => "descending",
     }
 }
 
@@ -885,16 +933,35 @@ impl PoolOp {
 // Scale/Interpolation modes
 // ============================================================================
 
+/// Scale/interpolation mode for upscale and interpolate operations
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum ScaleMode {
+    /// Nearest neighbor interpolation
+    Nearest = 0,
+    /// Bilinear interpolation
+    Bilinear = 1,
+    /// Bicubic interpolation
+    Bicubic = 2,
+}
+
+/// Get the scale mode name
+pub fn scale_mode_name(mode: ScaleMode) -> &'static str {
+    match mode {
+        ScaleMode::Nearest => "nearest",
+        ScaleMode::Bilinear => "bilinear",
+        ScaleMode::Bicubic => "bicubic",
+    }
+}
+
 bitflags! {
-    /// Scale mode flags for interpolation operations
+    /// Flags for scale/interpolation operations
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub struct ScaleMode: u32 {
-        /// Nearest neighbor interpolation
-        const Nearest = 0;
-        /// Bilinear interpolation
-        const Bilinear = 1;
+    pub struct ScaleFlag: u32 {
         /// Align corners mode
-        const AlignCorners = 2;
+        const AlignCorners = 1 << 0;
+        /// Antialias mode
+        const Antialias = 1 << 1;
     }
 }
 

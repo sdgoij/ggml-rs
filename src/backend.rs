@@ -5,6 +5,25 @@ use crate::types::*;
 use crate::Status;
 use std::ffi::c_void;
 
+// ============================================================================
+// FFI bindings for ggml C++ library
+// ============================================================================
+// FFI bindings for ggml C++ library
+// ============================================================================
+
+/// Extern functions for the CPU backend
+#[cfg(feature = "cpu")]
+extern "C" {
+    fn ggml_backend_cpu_init() -> *mut c_void;
+    fn ggml_backend_cpu_set_n_threads(backend: *mut c_void, n_threads: i32);
+}
+
+/// Extern functions for the CUDA backend
+#[cfg(feature = "cuda")]
+extern "C" {
+    fn ggml_backend_cuda_init(device_id: i32) -> *mut c_void;
+}
+
 /// Backend buffer type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackendBufferType {
@@ -16,6 +35,7 @@ pub struct BackendBufferType {
 }
 
 /// Backend device (GPU, CPU, etc.)
+#[allow(dead_code)]
 #[derive(Debug)]
 pub struct BackendDevice {
     /// Device name
@@ -89,8 +109,11 @@ pub struct Backend {
     /// Backend type
     backend_type: BackendType,
 
-    /// Device
-    device: *mut BackendDevice,
+    /// Opaque device pointer (either Rust BackendDevice or C++ ggml_backend_t)
+    device_ptr: *mut c_void,
+
+    /// Whether this backend is linked to C++ ggml library
+    is_native: bool,
 
     /// Name
     name: String,
@@ -125,10 +148,43 @@ impl Backend {
     pub fn cpu_init() -> Self {
         Backend {
             backend_type: BackendType::CPU,
-            device: std::ptr::null_mut(),
+            device_ptr: std::ptr::null_mut(),
+            is_native: true,
             name: "CPU".to_string(),
             guid: [0u8; 16],
         }
+    }
+
+    /// Initialize the C++ CPU backend via FFI
+    #[cfg(feature = "cpu")]
+    pub fn cpu_init_native() -> Option<Self> {
+        let ptr = unsafe { ggml_backend_cpu_init() };
+        if ptr.is_null() {
+            return None;
+        }
+        Some(Backend {
+            backend_type: BackendType::CPU,
+            device_ptr: ptr,
+            is_native: true,
+            name: "CPU".to_string(),
+            guid: [0u8; 16],
+        })
+    }
+
+    /// Initialize the C++ CUDA backend via FFI
+    #[cfg(feature = "cuda")]
+    pub fn cuda_init(device_id: i32) -> Option<Self> {
+        let ptr = unsafe { ggml_backend_cuda_init(device_id) };
+        if ptr.is_null() {
+            return None;
+        }
+        Some(Backend {
+            backend_type: BackendType::CUDA,
+            device_ptr: ptr,
+            is_native: true,
+            name: format!("CUDA:{}", device_id),
+            guid: [0u8; 16],
+        })
     }
 
     /// Check if this is a CPU backend
@@ -145,6 +201,11 @@ impl Backend {
     pub fn guid(&self) -> &[u8; 16] {
         &self.guid
     }
+
+    /// Get the native device pointer
+    pub fn device_ptr(&self) -> *mut c_void {
+        self.device_ptr
+    }
 }
 
 impl Default for Backend {
@@ -153,7 +214,15 @@ impl Default for Backend {
     }
 }
 
+impl Drop for Backend {
+    fn drop(&mut self) {
+        // If this is a native backend, the C++ library will manage its own lifetime
+        // We don't need to do anything here
+    }
+}
+
 /// Backend buffer for tensor allocation
+#[allow(dead_code)]
 #[derive(Debug)]
 pub struct BackendBuffer {
     /// Buffer type
@@ -202,9 +271,20 @@ impl BackendBuffer {
     pub fn alignment(&self) -> usize {
         self.alignment
     }
+
+    /// Get the max size
+    pub fn max_size(&self) -> usize {
+        self.max_size
+    }
+
+    /// Get the buffer usage
+    pub fn usage(&self) -> BufferUsage {
+        self.usage
+    }
 }
 
 /// Backend registry
+#[allow(dead_code)]
 #[derive(Debug)]
 pub struct BackendRegistry {
     /// Registered backends
@@ -258,11 +338,27 @@ impl Default for BackendRegistry {
     fn default() -> Self {
         let mut reg = Self::new();
         reg.register(Backend::cpu_init());
+        #[cfg(feature = "cpu")]
+        {
+            if let Some(native) = Backend::cpu_init_native() {
+                // Only register native if it's different from our Rust fallback
+                if !native.name().is_empty() {
+                    reg.register(native);
+                }
+            }
+        }
+        #[cfg(feature = "cuda")]
+        {
+            if let Some(cuda) = Backend::cuda_init(0) {
+                reg.register(cuda);
+            }
+        }
         reg
     }
 }
 
 /// Backend scheduler for managing multiple backends
+#[allow(dead_code)]
 #[derive(Debug)]
 pub struct Scheduler {
     /// Registered backends
@@ -307,6 +403,129 @@ impl Scheduler {
 /// Copy tensor data between backends
 pub fn tensor_copy(_dst: &Tensor, _src: &Tensor) {
     // TODO: implement tensor copying
+}
+
+// ============================================================================
+// Backend functions mirroring ggml.h
+// ============================================================================
+
+/// Backend buffer type
+pub fn backend_buffer_type(_backend: &Backend, _type: crate::Type) -> BackendBufferType {
+    // TODO: Implement proper buffer type creation
+    BackendBufferType {
+        device: std::ptr::null_mut(),
+        type_id: 0,
+    }
+}
+
+/// Backend buffer allocation
+pub fn backend_buffer_alloc(
+    _buft: &BackendBufferType,
+    _size: usize,
+    _alignment: usize,
+) -> Option<BackendBuffer> {
+    Some(BackendBuffer {
+        buft: _buft.clone(),
+        size: _size,
+        base: std::ptr::null_mut(),
+        alignment: _alignment,
+        max_size: _size,
+        usage: BufferUsage::Any,
+    })
+}
+
+/// Backend buffer freeing
+pub fn backend_buffer_free(_buffer: &mut BackendBuffer) {
+    // TODO: Implement proper buffer freeing
+}
+
+/// Backend buffer mapping
+pub fn backend_buffer_map(
+    _buffer: &BackendBuffer,
+    _data: *mut std::ffi::c_void,
+) -> *mut std::ffi::c_void {
+    _buffer.base() as *mut std::ffi::c_void
+}
+
+/// Backend buffer unmap
+pub fn backend_buffer_unmap(_buffer: &BackendBuffer) {}
+
+/// Backend buffer data pointer
+pub fn backend_buffer_data(buffer: &BackendBuffer) -> *mut std::ffi::c_void {
+    buffer.base() as *mut std::ffi::c_void
+}
+
+/// Backend buffer size
+pub fn backend_buffer_size(buffer: &BackendBuffer) -> usize {
+    buffer.size()
+}
+
+/// Backend buffer alignment
+pub fn backend_buffer_alignment(buffer: &BackendBuffer) -> usize {
+    buffer.alignment()
+}
+
+/// Backend buffer max size
+pub fn backend_buffer_max_size(buffer: &BackendBuffer) -> usize {
+    buffer.max_size()
+}
+
+/// Backend buffer usage
+pub fn backend_buffer_usage(buffer: &BackendBuffer) -> BufferUsage {
+    buffer.usage()
+}
+
+/// Backend buffer set usage
+pub fn backend_buffer_set_usage(buffer: &mut BackendBuffer, usage: BufferUsage) {
+    // TODO: Implement
+}
+
+/// Backend buffer type name
+pub fn backend_buffer_type_name(_type: &BackendBufferType) -> &'static str {
+    "unknown"
+}
+
+/// Backend device count
+pub fn backend_device_count() -> i32 {
+    1 // Only CPU for now
+}
+
+/// Backend device by index
+pub fn backend_device_by_index(_device_index: i32) -> Option<Backend> {
+    Some(Backend::cpu_init())
+}
+
+/// Backend device by name
+pub fn backend_device_by_name(_name: &str) -> Option<Backend> {
+    Some(Backend::cpu_init())
+}
+
+/// Backend device get props
+pub fn backend_device_get_props(_device: &Backend) -> DeviceProps {
+    DeviceProps {
+        name: "CPU".to_string(),
+        description: "CPU device".to_string(),
+        memory_free: usize::MAX,
+        memory_total: usize::MAX,
+        type_: DeviceType::Cpu,
+        device_id: "0".to_string(),
+        caps: DeviceCaps {
+            async_capable: false,
+            host_buffer: false,
+            buffer_from_host_ptr: false,
+            events: false,
+        },
+    }
+}
+
+/// Backend get GUID
+pub fn backend_guid(backend: &Backend) -> &[u8; 16] {
+    backend.guid()
+}
+
+/// Backend matches GUID
+pub fn backend_guid_matches(_guid: &[u8; 16], _target: &[u8; 16]) -> bool {
+    true
 }
 
 #[cfg(test)]

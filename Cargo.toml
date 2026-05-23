@@ -12,17 +12,23 @@ bytemuck = "1.19"
 enum-as-inner = "0.6"
 log = "0.4"
 num_cpus = "1.16"
+libc = "0.2"
 
 [dependencies.packed_struct]
 version = "0.1"
 optional = true
 
+[build-dependencies]
+cc = "1.0"
+
 [features]
-default = []
+default = ["cpu"]
 q8 = []  # Enable quantization types Q4_0, Q8_0, etc.
 f16 = []  # Enable half-precision float support
 cpu = []  # Enable CPU backend
 gpu = []  # Enable GPU backend (CUDA, Metal, etc.)
+cuda = []  # Enable CUDA backend (compiles ggml-cuda)
+metal = []  # Enable Metal backend
 
 [dev-dependencies]
 rand = "0.8"

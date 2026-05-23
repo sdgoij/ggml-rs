@@ -62,7 +62,8 @@ pub struct Tensor {
     pub persistent: bool,
 }
 
-const GGML_MAX_NAME: usize = 64;
+/// Maximum length for tensor names
+pub const GGML_MAX_NAME: usize = 64;
 
 impl Tensor {
     /// Create a new tensor with the given type and dimensions
@@ -347,6 +348,7 @@ impl Clone for Tensor {
 }
 
 /// Iterator over tensor elements
+#[allow(dead_code)]
 pub struct TensorIterator<'a> {
     tensor: &'a Tensor,
     index: i64,

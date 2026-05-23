@@ -1,10 +1,58 @@
 //! Memory context for tensor allocation
 
-use crate::tensor::Tensor;
+use crate::tensor::{Tensor, GGML_MAX_NAME};
 use crate::types::*;
 use crate::{InitParams, MAX_DIMS, MEM_ALIGN};
 use std::alloc::{alloc, dealloc, Layout};
 use std::ptr;
+
+// ============================================================================
+// Tensor flag methods
+// ============================================================================
+
+/// Set tensor as input
+pub fn set_input(tensor: &mut Tensor) {
+    tensor.flags |= TensorFlags::INPUT.bits() as i32;
+}
+
+/// Set tensor as output
+pub fn set_output(tensor: &mut Tensor) {
+    tensor.flags |= TensorFlags::OUTPUT.bits() as i32;
+}
+
+/// Set tensor as parameter
+pub fn set_param(tensor: &mut Tensor) {
+    tensor.flags |= TensorFlags::PARAM.bits() as i32;
+}
+
+/// Set tensor as loss
+pub fn set_loss(tensor: &mut Tensor) {
+    tensor.flags |= TensorFlags::LOSS.bits() as i32;
+}
+
+/// Set tensor as compute
+pub fn set_compute(tensor: &mut Tensor) {
+    tensor.flags |= TensorFlags::COMPUTE.bits() as i32;
+}
+
+// ============================================================================
+// Utility functions
+// ============================================================================
+
+/// Get the overhead of a tensor structure in bytes
+pub const fn tensor_overhead() -> usize {
+    std::mem::size_of::<Tensor>()
+}
+
+/// Validate row data for a given type
+pub fn validate_row_data(_type_: Type, _data: &[u8]) -> bool {
+    // TODO: Implement proper validation based on type
+    true
+}
+
+// ============================================================================
+// impl Context additions
+// ============================================================================
 
 /// Memory block in the context
 #[derive(Debug)]
@@ -46,6 +94,18 @@ pub struct Context {
 }
 
 impl Context {
+    /// Add the tensor to the context's tensor list
+    pub fn add_tensor(&mut self, tensor: *mut Tensor) {
+        if !tensor.is_null() && !self.tensors.contains(&tensor) {
+            self.tensors.push(tensor);
+        }
+    }
+
+    /// Create a new buffer in the context
+    pub fn new_buffer(&mut self, size: usize) -> *mut u8 {
+        self.alloc(size)
+    }
+
     /// Create a new memory context with the given parameters
     pub fn new(params: InitParams) -> Self {
         let mut ctx = Context {
@@ -221,8 +281,30 @@ impl Context {
     }
 
     /// Get a tensor by name
-    pub fn get_tensor(&self, _name: &str) -> *const Tensor {
-        ptr::null() // TODO: implement tensor lookup by name
+    pub fn get_tensor(&self, name: &str) -> *const Tensor {
+        if self.tensors.is_empty() {
+            return ptr::null();
+        }
+
+        for &tensor_ptr in &self.tensors {
+            if tensor_ptr.is_null() {
+                continue;
+            }
+
+            let tensor = unsafe { &*tensor_ptr };
+            let name_len = tensor
+                .name
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(GGML_MAX_NAME);
+            let tensor_name = std::str::from_utf8(&tensor.name[..name_len]).unwrap_or("");
+
+            if tensor_name == name {
+                return tensor_ptr;
+            }
+        }
+
+        ptr::null()
     }
 
     /// Get the number of used bytes
@@ -283,6 +365,30 @@ impl Context {
             println!(
                 "  block {}: {} bytes ({} used)",
                 i, block.size, block.offset
+            );
+        }
+
+        println!("\nTensors:");
+        for &tensor_ptr in &self.tensors {
+            if tensor_ptr.is_null() {
+                continue;
+            }
+            let tensor = unsafe { &*tensor_ptr };
+            let name_len = tensor
+                .name
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(GGML_MAX_NAME);
+            let tensor_name = std::str::from_utf8(&tensor.name[..name_len]).unwrap_or("<unnamed>");
+            println!(
+                "  tensor '{}': type={:?}, ne=[{}, {}, {}, {}], flags={}",
+                tensor_name,
+                tensor.type_,
+                tensor.ne[0],
+                tensor.ne[1],
+                tensor.ne[2],
+                tensor.ne[3],
+                tensor.flags
             );
         }
     }
