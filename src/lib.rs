@@ -1,0 +1,449 @@
+//! # ggml-rs
+//!
+//! A Rust port of the [ggml](https://github.com/ggml-org/ggml) tensor library for machine learning.
+//!
+//! ## Overview
+//!
+//! This library implements:
+//!
+//! - A set of tensor operations
+//! - Automatic differentiation
+//! - Basic optimization algorithms
+//!
+//! ## Example
+//!
+//! ```rust
+//! use ggml_rs::*;
+//!
+//! // Create a memory context
+//! let params = InitParams::default_init();
+//! let mut ctx = Context::new(params);
+//!
+//! // Create tensors
+//! let x = ctx.new_tensor_1d(Type::F32, 10);
+//! let y = ctx.new_tensor_1d(Type::F32, 10);
+//!
+//! // Add them together
+//! let z = add(&x, &y);
+//! ```
+
+mod backend;
+mod compute;
+mod context;
+mod graph;
+mod ops;
+mod tensor;
+mod types;
+
+pub use backend::*;
+pub use compute::*;
+pub use context::*;
+pub use graph::*;
+pub use ops::*;
+pub use tensor::*;
+pub use types::*;
+
+// Re-export commonly used items
+pub use builder::InitParamsBuilder;
+
+/// Builder module for constructing objects with defaults
+pub mod builder {
+    use super::*;
+
+    /// Builder for context initialization parameters
+    #[derive(Debug, Clone, Default)]
+    pub struct InitParamsBuilder {
+        mem_size: Option<usize>,
+        no_alloc: bool,
+    }
+
+    impl InitParamsBuilder {
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        /// Set the memory size in bytes
+        pub fn mem_size(mut self, size: usize) -> Self {
+            self.mem_size = Some(size);
+            self
+        }
+
+        /// Set whether to allocate tensor data immediately
+        pub fn no_alloc(mut self, no_alloc: bool) -> Self {
+            self.no_alloc = no_alloc;
+            self
+        }
+
+        /// Build the parameters
+        pub fn build(self) -> InitParams {
+            InitParams {
+                mem_size: self.mem_size.unwrap_or(16 * 1024 * 1024), // Default 16MB
+                mem_buffer: std::ptr::null_mut(),
+                no_alloc: self.no_alloc,
+            }
+        }
+    }
+}
+
+/// Memory pool initialization parameters
+#[derive(Debug, Clone)]
+pub struct InitParams {
+    /// Memory size in bytes
+    pub mem_size: usize,
+    /// External memory buffer (null = allocate internally)
+    pub mem_buffer: *mut u8,
+    /// Whether to skip allocating tensor data
+    pub no_alloc: bool,
+}
+
+impl InitParams {
+    /// Create default parameters (16 MB, internal allocation)
+    pub fn default_init() -> Self {
+        Self {
+            mem_size: 16 * 1024 * 1024,
+            mem_buffer: std::ptr::null_mut(),
+            no_alloc: false,
+        }
+    }
+}
+
+/// Maximum dimensions for tensors
+pub const MAX_DIMS: usize = 4;
+/// Maximum parameters in a model
+pub const MAX_PARAMS: usize = 2048;
+/// Maximum source tensors for operations
+pub const MAX_SRC: usize = 10;
+/// Maximum number of threads
+pub const MAX_N_THREADS: usize = 512;
+/// Maximum operation parameters
+pub const MAX_OP_PARAMS: usize = 64;
+/// Default number of threads
+pub const DEFAULT_N_THREADS: usize = 4;
+/// Default graph size
+pub const DEFAULT_GRAPH_SIZE: usize = 2048;
+/// Memory alignment
+pub const MEM_ALIGN: usize = 16;
+
+// ============================================================================
+// Status codes
+// ============================================================================
+
+/// Status codes for ggml operations
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Status {
+    /// Allocation failed
+    AllocFailed = -2,
+    /// General failure
+    Failed = -1,
+    /// Success
+    Success = 0,
+    /// Aborted
+    Aborted = 1,
+}
+
+impl Status {
+    /// Get the status name as a string
+    pub fn name(&self) -> &'static str {
+        match self {
+            Status::AllocFailed => "GGML_STATUS_ALLOC_FAILED",
+            Status::Failed => "GGML_STATUS_FAILED",
+            Status::Success => "GGML_STATUS_SUCCESS",
+            Status::Aborted => "GGML_STATUS_ABORTED",
+        }
+    }
+}
+
+// ============================================================================
+// Version information
+// ============================================================================
+
+/// Get the ggml version string
+pub fn version() -> &'static str {
+    "0.1.0"
+}
+
+/// Get the ggml commit string
+pub fn commit() -> &'static str {
+    "rust-port"
+}
+
+// ============================================================================
+// Utility functions
+// ============================================================================
+
+/// Pad x to the next multiple of n
+pub const fn pad(x: usize, n: usize) -> usize {
+    ((x) + (n) - 1) & !((n) - 1)
+}
+
+// ============================================================================
+// Time functions (platform-specific)
+// ============================================================================
+
+#[cfg(target_os = "windows")]
+mod time {
+    use std::time::SystemTime;
+
+    /// Call this once at the beginning of the program
+    pub fn time_init() {}
+
+    /// Get current time in milliseconds
+    pub fn time_ms() -> i64 {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+
+    /// Get current time in microseconds
+    pub fn time_us() -> i64 {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_micros() as i64)
+            .unwrap_or(0)
+    }
+
+    /// Get current cycle count
+    #[inline]
+    pub fn cycles() -> i64 {
+        #[cfg(target_arch = "x86_64")]
+        {
+            x86_cycles()
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            time_ms()
+        }
+    }
+
+    /// Get cycles per millisecond
+    pub fn cycles_per_ms() -> i64 {
+        // This would be calibrated on first call in a real implementation
+        1_000_000i64
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    fn x86_cycles() -> i64 {
+        use core::arch::x86_64::*;
+        unsafe { _rdtsc() as i64 }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod time {
+    use std::time::SystemTime;
+
+    pub fn time_init() {}
+
+    pub fn time_ms() -> i64 {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+
+    pub fn time_us() -> i64 {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_micros() as i64)
+            .unwrap_or(0)
+    }
+
+    pub fn cycles() -> i64 {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        unsafe {
+            libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
+        }
+        ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64
+    }
+
+    pub fn cycles_per_ms() -> i64 {
+        1_000_000i64
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod time {
+    use std::time::SystemTime;
+
+    pub fn time_init() {}
+
+    pub fn time_ms() -> i64 {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+
+    pub fn time_us() -> i64 {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_micros() as i64)
+            .unwrap_or(0)
+    }
+
+    pub fn cycles() -> i64 {
+        time_ms() * 1_000_000
+    }
+
+    pub fn cycles_per_ms() -> i64 {
+        1_000_000i64
+    }
+}
+
+pub use time::*;
+
+// ============================================================================
+// fp16 / bf16 types
+// ============================================================================
+
+/// IEEE 754-2008 half-precision float16
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(transparent)]
+pub struct Fp16(pub u16);
+
+impl Fp16 {
+    /// Convert from f32
+    pub fn from_f32(v: f32) -> Self {
+        // Use standard f32 to fp16 conversion
+        let bits = v.to_bits();
+        let sign: u32 = (bits >> 31) & 0x1;
+        let exp: i16 = ((bits >> 23) & 0xFF) as i16;
+        let frac: u32 = bits & 0x7FFFFF;
+
+        // Handle special cases
+        if exp == 0xFF {
+            // Inf or NaN
+            let mut result: u32 = (sign << 15) | 0x7C00;
+            if frac != 0 {
+                result |= 0x200;
+            }
+            return Fp16(result as u16);
+        }
+
+        if exp < 103 {
+            // Too small, return signed zero
+            return Fp16((sign << 15) as u16);
+        }
+
+        if exp < 113 {
+            // Subnormal result
+            let shift = 113 - exp;
+            let mut result: u32 = (sign << 15);
+            let frac_part = frac >> (shift - 1);
+            result |= (frac_part >> 12) | (if frac_part & 0x1000 != 0 { 1 } else { 0 });
+            return Fp16(result as u16);
+        }
+
+        // Normal case
+        let exp_bits: u32 = (exp as u32 + 15 - 127) << 10;
+        let frac_bits: u32 = (frac >> 13) & 0x3FF;
+        let result = (sign << 15) | exp_bits | frac_bits;
+        Fp16(result as u16)
+    }
+
+    /// Convert to f32
+    pub fn to_f32(self) -> f32 {
+        let bits = self.0;
+        let sign: i16 = ((bits >> 15) & 1) as i16;
+        let exp: i16 = ((bits >> 10) & 0x1F) as i16;
+        let frac: u32 = (bits & 0x3FF) as u32;
+
+        if exp == 0 {
+            if frac == 0 {
+                // Signed zero
+                let result = (sign as u32) << 31;
+                return f32::from_bits(result);
+            }
+            // Subnormal
+            let mut f: u32 = (frac as u32) | 0x400;
+            let mut shift: i16 = 1;
+            while (f & 0x400) != 0 {
+                f <<= 1;
+                shift -= 1;
+            }
+            let e: u32 = (1 - shift + 127 - 10) as u32;
+            let result: u32 = ((sign as u32) << 31) | (e << 23) | ((f & 0x3FF) << 13);
+            return f32::from_bits(result);
+        }
+
+        if exp == 0x1F {
+            // Inf or NaN
+            let result =
+                ((sign as u32) << 31) | 0x7F800000u32 | (if frac != 0 { frac << 13 } else { 0 });
+            return f32::from_bits(result);
+        }
+
+        // Normal case
+        let result =
+            ((sign as u32) << 31) | (((exp as i32 + 127 - 15) as u32) << 23) | (frac << 13);
+        f32::from_bits(result)
+    }
+}
+
+/// Google Brain bfloat16
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(C)]
+pub struct Bf16 {
+    pub bits: u16,
+}
+
+impl Bf16 {
+    /// Convert from f32 (truncates lower 16 bits)
+    pub fn from_f32(v: f32) -> Self {
+        Bf16 {
+            bits: (v.to_bits() >> 16) as u16,
+        }
+    }
+
+    /// Convert to f32 (extends with zeros)
+    pub fn to_f32(self) -> f32 {
+        f32::from_bits((self.bits as u32) << 16)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_fp16_roundtrip() {
+        let values = [0.0f32, 1.0, -1.0, 0.5, -0.5, 2.0, 0.001, 100.0];
+        for &v in &values {
+            let h = Fp16::from_f32(v);
+            let back = h.to_f32();
+            // fp16 has limited precision, so we allow some error
+            assert!(
+                (v - back).abs() < 0.1,
+                "fp16 roundtrip failed for {v}: got {back}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_bf16_roundtrip() {
+        let values = [0.0f32, 1.0, -1.0, 0.5, 2.0];
+        for &v in &values {
+            let h = Bf16::from_f32(v);
+            let back = h.to_f32();
+            // bf16 has very limited precision
+            assert!(
+                (v - back).abs() < 0.01,
+                "bf16 roundtrip failed for {v}: got {back}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_pad() {
+        assert_eq!(pad(10, 8), 16);
+        assert_eq!(pad(16, 8), 16);
+        assert_eq!(pad(0, 16), 0);
+        assert_eq!(pad(1, 16), 16);
+    }
+}

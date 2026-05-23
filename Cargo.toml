@@ -1,0 +1,25 @@
+[package]
+name = "ggml-rs"
+version = "0.1.0"
+edition = "2021"
+description = "A Rust port of the ggml tensor library for machine learning"
+license = "MIT"
+repository = "https://github.com/ggml-org/ggml-rs"
+
+[dependencies]
+bitflags = "2.6"
+bytemuck = "1.19"
+enum-as-inner = "0.6"
+log = "0.4"
+num_cpus = "1.16"
+
+[dependencies.packed_struct]
+version = "0.1"
+optional = true
+
+[features]
+default = []
+q8 = []  # Enable quantization types Q4_0, Q8_0, etc.
+f16 = []  # Enable half-precision float support
+cpu = []  # Enable CPU backend
+gpu = []  # Enable GPU backend (CUDA, Metal, etc.)

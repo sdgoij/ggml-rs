@@ -1,0 +1,891 @@
+//! Enumerations for ggml types, operations, and related functionality
+
+use bitflags::bitflags;
+
+// ============================================================================
+// Tensor types (ggml_type)
+// ============================================================================
+
+/// Tensor data types, matching the ggml_type enum
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum Type {
+    /// 32-bit floating point
+    F32 = 0,
+    /// 16-bit floating point
+    F16 = 1,
+    /// Quanted 4-bit (type 0)
+    Q4_0 = 2,
+    /// Quanted 4-bit (type 1)
+    Q4_1 = 3,
+    /// Quanted 5-bit (type 0)
+    Q5_0 = 6,
+    /// Quanted 5-bit (type 1)
+    Q5_1 = 7,
+    /// Quanted 8-bit (type 0)
+    Q8_0 = 8,
+    /// Quanted 8-bit (type 1)
+    Q8_1 = 9,
+    /// K-quants Q2_K
+    Q2_K = 10,
+    /// K-quants Q3_K
+    Q3_K = 11,
+    /// K-quants Q4_K
+    Q4_K = 12,
+    /// K-quants Q5_K
+    Q5_K = 13,
+    /// K-quants Q6_K
+    Q6_K = 14,
+    /// K-quants Q8_K
+    Q8_K = 15,
+    /// IQ2_XXS
+    IQ2XXS = 16,
+    /// IQ2_XS
+    IQ2XS = 17,
+    /// IQ3_XXS
+    IQ3XXS = 18,
+    /// IQ1_S
+    IQ1S = 19,
+    /// IQ4_NL
+    IQ4NL = 20,
+    /// IQ3_S
+    IQ3S = 21,
+    /// IQ2_S
+    IQ2S = 22,
+    /// IQ4_XS
+    IQ4XS = 23,
+    /// 8-bit integer
+    I8 = 24,
+    /// 16-bit integer
+    I16 = 25,
+    /// 32-bit integer
+    I32 = 26,
+    /// 64-bit integer
+    I64 = 27,
+    /// 64-bit floating point
+    F64 = 28,
+    /// IQ1_M
+    IQ1M = 29,
+    /// Bfloat16
+    BF16 = 30,
+    /// TQ1_0
+    TQ1_0 = 34,
+    /// TQ2_0
+    TQ2_0 = 35,
+    /// MXFP4
+    MXFP4 = 39,
+    /// NVFP4
+    NVFP4 = 40,
+    /// Q1_0
+    Q1_0 = 41,
+}
+
+impl Type {
+    /// Number of elements per block for this type (quantized types)
+    pub fn block_size(self) -> usize {
+        match self {
+            Type::F32 => 1,
+            Type::F16 => 1,
+            Type::BF16 => 1,
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 => 1,
+            Type::F64 => 1,
+            // Q4_0: 32 values per block
+            Type::Q4_0
+            | Type::Q4_1
+            | Type::Q5_0
+            | Type::Q5_1
+            | Type::Q4_K
+            | Type::Q5_K
+            | Type::IQ4NL
+            | Type::IQ4XS
+            | Type::Q1_0 => 32,
+            // Q8_0, Q8_1: 256 values per block (K-type) or 256 (standard)
+            Type::Q8_0
+            | Type::Q8_1
+            | Type::Q2_K
+            | Type::Q3_K
+            | Type::Q6_K
+            | Type::Q8_K
+            | Type::IQ2XXS
+            | Type::IQ2XS
+            | Type::IQ3XXS
+            | Type::IQ1S
+            | Type::IQ3S
+            | Type::IQ2S
+            | Type::IQ1M
+            | Type::TQ1_0
+            | Type::TQ2_0
+            | Type::MXFP4
+            | Type::NVFP4 => 256,
+        }
+    }
+
+    /// Size in bytes for a single block of this type
+    pub fn block_size_bytes(self) -> usize {
+        match self {
+            Type::Q4_0 => 18, // 32*1/2 + header
+            Type::Q4_1 => 20, // 32*1/2 + min+delta
+            Type::Q5_0 => 22,
+            Type::Q5_1 => 24,
+            Type::Q8_0 => 34,
+            Type::Q8_1 => 36,
+            Type::Q2_K => 32,
+            Type::Q3_K => 80,
+            Type::Q4_K => 32,
+            Type::Q5_K => 96,
+            Type::Q6_K => 112,
+            Type::Q8_K => 144,
+            Type::IQ2XXS => 68,
+            Type::IQ2XS => 68,
+            Type::IQ3XXS => 24,
+            Type::IQ1S => 24,
+            Type::IQ3S => 26,
+            Type::IQ2S => 32,
+            Type::IQ4NL => 34,
+            Type::IQ4XS => 42,
+            Type::IQ1M => 38,
+            Type::TQ1_0 => 18,
+            Type::TQ2_0 => 18,
+            Type::MXFP4 => 34,
+            Type::NVFP4 => 34,
+            Type::Q1_0 => 18,
+            _ => 0, // Not quantized
+        }
+    }
+
+    /// Size in bytes for a single element
+    pub fn type_size(self) -> usize {
+        match self {
+            Type::F32 => 4,
+            Type::F16 => 2,
+            Type::BF16 => 2,
+            Type::I8 => 1,
+            Type::I16 => 2,
+            Type::I32 => 4,
+            Type::I64 => 8,
+            Type::F64 => 8,
+            _ => self.block_size_bytes(), // Quantized types
+        }
+    }
+
+    /// Whether this type is quantized
+    pub fn is_quantized(self) -> bool {
+        matches!(
+            self,
+            Type::Q4_0
+                | Type::Q4_1
+                | Type::Q5_0
+                | Type::Q5_1
+                | Type::Q8_0
+                | Type::Q8_1
+                | Type::Q2_K
+                | Type::Q3_K
+                | Type::Q4_K
+                | Type::Q5_K
+                | Type::Q6_K
+                | Type::Q8_K
+                | Type::IQ2XXS
+                | Type::IQ2XS
+                | Type::IQ3XXS
+                | Type::IQ1S
+                | Type::IQ4NL
+                | Type::IQ3S
+                | Type::IQ2S
+                | Type::IQ4XS
+                | Type::IQ1M
+                | Type::TQ1_0
+                | Type::TQ2_0
+                | Type::MXFP4
+                | Type::NVFP4
+                | Type::Q1_0
+        )
+    }
+
+    /// Get the name of the type
+    pub fn name(self) -> &'static str {
+        match self {
+            Type::F32 => "F32",
+            Type::F16 => "F16",
+            Type::Q4_0 => "Q4_0",
+            Type::Q4_1 => "Q4_1",
+            Type::Q5_0 => "Q5_0",
+            Type::Q5_1 => "Q5_1",
+            Type::Q8_0 => "Q8_0",
+            Type::Q8_1 => "Q8_1",
+            Type::Q2_K => "Q2_K",
+            Type::Q3_K => "Q3_K",
+            Type::Q4_K => "Q4_K",
+            Type::Q5_K => "Q5_K",
+            Type::Q6_K => "Q6_K",
+            Type::Q8_K => "Q8_K",
+            Type::IQ2XXS => "IQ2_XXS",
+            Type::IQ2XS => "IQ2_XS",
+            Type::IQ3XXS => "IQ3_XXS",
+            Type::IQ1S => "IQ1_S",
+            Type::IQ4NL => "IQ4_NL",
+            Type::IQ3S => "IQ3_S",
+            Type::IQ2S => "IQ2_S",
+            Type::IQ4XS => "IQ4_XS",
+            Type::I8 => "I8",
+            Type::I16 => "I16",
+            Type::I32 => "I32",
+            Type::I64 => "I64",
+            Type::F64 => "F64",
+            Type::IQ1M => "IQ1_M",
+            Type::BF16 => "BF16",
+            Type::TQ1_0 => "TQ1_0",
+            Type::TQ2_0 => "TQ2_0",
+            Type::MXFP4 => "MXFP4",
+            Type::NVFP4 => "NVFP4",
+            Type::Q1_0 => "Q1_0",
+        }
+    }
+}
+
+// ============================================================================
+// Operations (ggml_op)
+// ============================================================================
+
+/// Tensor operations
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum Op {
+    /// No operation
+    None = 0,
+    /// Duplicate tensor
+    Dup,
+    /// Element-wise addition
+    Add,
+    /// Add with indirect indexing
+    AddId,
+    /// Add1 (broadcast)
+    Add1,
+    /// Accumulate
+    Acc,
+    /// Subtraction
+    Sub,
+    /// Element-wise multiplication
+    Mul,
+    /// Element-wise division
+    Div,
+    /// Square
+    Sqr,
+    /// Square root
+    Sqrt,
+    /// Natural logarithm
+    Log,
+    /// Sine
+    Sin,
+    /// Cosine
+    Cos,
+    /// Sum all elements
+    Sum,
+    /// Sum along rows
+    SumRows,
+    /// Cumulative sum
+    Cumsum,
+    /// Mean along rows
+    Mean,
+    /// Argmax along rows
+    Argmax,
+    /// Count equal elements
+    CountEqual,
+    /// Repeat tensor
+    Repeat,
+    /// Repeat back
+    RepeatBack,
+    /// Concatenate tensors
+    Concat,
+    /// SiLU backward
+    SiluBack,
+    /// Normalize
+    Norm,
+    /// RMS normalize
+    RMSNorm,
+    /// RMS normalize backward
+    RMSNormBack,
+    /// Group normalize
+    GroupNorm,
+    /// L2 normalize
+    L2Norm,
+    /// Matrix multiplication
+    MulMat,
+    /// Indirect matrix multiplication
+    MulMatId,
+    /// Outer product
+    OutProd,
+    /// Scale
+    Scale,
+    /// Set
+    Set,
+    /// Copy
+    Cpy,
+    /// Contiguous
+    Cont,
+    /// Reshape
+    Reshape,
+    /// View
+    View,
+    /// Permute
+    Permute,
+    /// Transpose
+    Transpose,
+    /// Get rows
+    GetRows,
+    /// Get rows backward
+    GetRowsBack,
+    /// Set rows
+    SetRows,
+    /// Diagonal
+    Diag,
+    /// Diagonal mask inf
+    DiagMaskInf,
+    /// Diagonal mask zero
+    DiagMaskZero,
+    /// Softmax
+    Softmax,
+    /// Softmax backward
+    SoftmaxBack,
+    /// RoPE (Rotary Positional Embedding)
+    RoPE,
+    /// RoPE backward
+    RoPEBack,
+    /// Clamp
+    Clamp,
+    /// Transpose 1D convolution
+    ConvTranspose1D,
+    /// Image to column
+    Im2Col,
+    /// Image to column backward
+    Im2ColBack,
+    /// 3D image to column
+    Im2Col3D,
+    /// 2D convolution
+    Conv2D,
+    /// 3D convolution
+    Conv3D,
+    /// 2D depthwise convolution
+    Conv2DDW,
+    /// Transpose 2D convolution
+    ConvTranspose2D,
+    /// 1D pooling
+    Pool1D,
+    /// 2D pooling
+    Pool2D,
+    /// 2D pooling backward
+    Pool2DBack,
+    /// Upscale
+    Upscale,
+    /// Pad
+    Pad,
+    /// Reflect 1D pad
+    PadReflect1D,
+    /// Roll
+    Roll,
+    /// Arange
+    Arange,
+    /// Timestep embedding
+    TimestepEmbedding,
+    /// Argsort
+    Argsort,
+    /// Top K
+    TopK,
+    /// Leaky ReLU
+    LeakyRelu,
+    /// Triangular solve
+    Tri,
+    /// Fill
+    Fill,
+    /// Flash attention external
+    FlashAttnExt,
+    /// Flash attention backward
+    FlashAttnBack,
+    /// SSM convolution
+    SSMConv,
+    /// SSM scan
+    SSMScan,
+    /// Window partition
+    WinPart,
+    /// Window unpartition
+    WinUnpart,
+    /// Get relative position
+    GetRelPos,
+    /// Add relative position
+    AddRelPos,
+    /// RWKV WKV6
+    RWKWWKV6,
+    /// Gated linear attention
+    GatedLinearAttn,
+    /// RWKV WKV7
+    RWKWWKV7,
+    /// Solve triangular
+    SolveTri,
+    /// Gated delta net
+    GatedDeltaNet,
+    /// Unary operation
+    Unary,
+    /// Custom map 1
+    MapCustom1,
+    /// Custom map 2
+    MapCustom2,
+    /// Custom map 3
+    MapCustom3,
+    /// Custom operation
+    Custom,
+    /// Cross entropy loss
+    CrossEntropyLoss,
+    /// Cross entropy loss backward
+    CrossEntropyLossBack,
+    /// Adam optimizer step
+    OptStepAdamW,
+    /// SGD optimizer step
+    OptStepSGD,
+    /// Gated linear unit
+    GLU,
+}
+
+impl Op {
+    /// Get the operation name
+    pub fn name(self) -> &'static str {
+        match self {
+            Op::None => "none",
+            Op::Dup => "dup",
+            Op::Add => "add",
+            Op::AddId => "add_id",
+            Op::Add1 => "add1",
+            Op::Acc => "acc",
+            Op::Sub => "sub",
+            Op::Mul => "mul",
+            Op::Div => "div",
+            Op::Sqr => "sqr",
+            Op::Sqrt => "sqrt",
+            Op::Log => "log",
+            Op::Sin => "sin",
+            Op::Cos => "cos",
+            Op::Sum => "sum",
+            Op::SumRows => "sum_rows",
+            Op::Cumsum => "cumsum",
+            Op::Mean => "mean",
+            Op::Argmax => "argmax",
+            Op::CountEqual => "count_equal",
+            Op::Repeat => "repeat",
+            Op::RepeatBack => "repeat_back",
+            Op::Concat => "concat",
+            Op::SiluBack => "silu_back",
+            Op::Norm => "norm",
+            Op::RMSNorm => "rms_norm",
+            Op::RMSNormBack => "rms_norm_back",
+            Op::GroupNorm => "group_norm",
+            Op::L2Norm => "l2_norm",
+            Op::MulMat => "mul_mat",
+            Op::MulMatId => "mul_mat_id",
+            Op::OutProd => "out_prod",
+            Op::Scale => "scale",
+            Op::Set => "set",
+            Op::Cpy => "cpy",
+            Op::Cont => "cont",
+            Op::Reshape => "reshape",
+            Op::View => "view",
+            Op::Permute => "permute",
+            Op::Transpose => "transpose",
+            Op::GetRows => "get_rows",
+            Op::GetRowsBack => "get_rows_back",
+            Op::SetRows => "set_rows",
+            Op::Diag => "diag",
+            Op::DiagMaskInf => "diag_mask_inf",
+            Op::DiagMaskZero => "diag_mask_zero",
+            Op::Softmax => "softmax",
+            Op::SoftmaxBack => "softmax_back",
+            Op::RoPE => "rope",
+            Op::RoPEBack => "rope_back",
+            Op::Clamp => "clamp",
+            Op::ConvTranspose1D => "conv_transpose_1d",
+            Op::Im2Col => "im2col",
+            Op::Im2ColBack => "im2col_back",
+            Op::Im2Col3D => "im2col_3d",
+            Op::Conv2D => "conv_2d",
+            Op::Conv3D => "conv_3d",
+            Op::Conv2DDW => "conv_2d_dw",
+            Op::ConvTranspose2D => "conv_transpose_2d",
+            Op::Pool1D => "pool_1d",
+            Op::Pool2D => "pool_2d",
+            Op::Pool2DBack => "pool_2d_back",
+            Op::Upscale => "upscale",
+            Op::Pad => "pad",
+            Op::PadReflect1D => "pad_reflect_1d",
+            Op::Roll => "roll",
+            Op::Arange => "arange",
+            Op::TimestepEmbedding => "timestep_embedding",
+            Op::Argsort => "argsort",
+            Op::TopK => "top_k",
+            Op::LeakyRelu => "leaky_relu",
+            Op::Tri => "tri",
+            Op::Fill => "fill",
+            Op::FlashAttnExt => "flash_attn_ext",
+            Op::FlashAttnBack => "flash_attn_back",
+            Op::SSMConv => "ssm_conv",
+            Op::SSMScan => "ssm_scan",
+            Op::WinPart => "win_part",
+            Op::WinUnpart => "win_unpart",
+            Op::GetRelPos => "get_rel_pos",
+            Op::AddRelPos => "add_rel_pos",
+            Op::RWKWWKV6 => "rwkv_wkv6",
+            Op::GatedLinearAttn => "gated_linear_attn",
+            Op::RWKWWKV7 => "rwkv_wkv7",
+            Op::SolveTri => "solve_tri",
+            Op::GatedDeltaNet => "gated_delta_net",
+            Op::Unary => "unary",
+            Op::MapCustom1 => "map_custom1",
+            Op::MapCustom2 => "map_custom2",
+            Op::MapCustom3 => "map_custom3",
+            Op::Custom => "custom",
+            Op::CrossEntropyLoss => "cross_entropy_loss",
+            Op::CrossEntropyLossBack => "cross_entropy_loss_back",
+            Op::OptStepAdamW => "opt_step_adamw",
+            Op::OptStepSGD => "opt_step_sgd",
+            Op::GLU => "glu",
+        }
+    }
+
+    /// Get the operation symbol
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Op::None => "∅",
+            Op::Dup => "dup",
+            Op::Add => "+",
+            Op::AddId => "+id",
+            Op::Add1 => "+1",
+            Op::Acc => "acc",
+            Op::Sub => "-",
+            Op::Mul => "*",
+            Op::Div => "/",
+            Op::Sqr => "sq",
+            Op::Sqrt => "√",
+            Op::Log => "ln",
+            Op::Sin => "sin",
+            Op::Cos => "cos",
+            Op::Sum => "∑",
+            Op::SumRows => "∑r",
+            Op::Cumsum => "cumsum",
+            Op::Mean => "mean",
+            Op::Argmax => "argmax",
+            Op::CountEqual => "count_eq",
+            Op::Repeat => "rep",
+            Op::RepeatBack => "rep_back",
+            Op::Concat => "cat",
+            Op::SiluBack => "silu_b",
+            Op::Norm => "norm",
+            Op::RMSNorm => "rms_norm",
+            Op::RMSNormBack => "rms_norm_b",
+            Op::GroupNorm => "group_norm",
+            Op::L2Norm => "l2_norm",
+            Op::MulMat => "mm",
+            Op::MulMatId => "mm_id",
+            Op::OutProd => "outer",
+            Op::Scale => "scale",
+            Op::Set => "set",
+            Op::Cpy => "cpy",
+            Op::Cont => "cont",
+            Op::Reshape => "reshape",
+            Op::View => "view",
+            Op::Permute => "perm",
+            Op::Transpose => "T",
+            Op::GetRows => "getrows",
+            Op::GetRowsBack => "getrows_b",
+            Op::SetRows => "setrows",
+            Op::Diag => "diag",
+            Op::DiagMaskInf => "diag_inf",
+            Op::DiagMaskZero => "diag_zero",
+            Op::Softmax => "softmax",
+            Op::SoftmaxBack => "softmax_b",
+            Op::RoPE => "rope",
+            Op::RoPEBack => "rope_b",
+            Op::Clamp => "clamp",
+            Op::ConvTranspose1D => "convT1d",
+            Op::Im2Col => "im2col",
+            Op::Im2ColBack => "im2col_b",
+            Op::Im2Col3D => "im2col3d",
+            Op::Conv2D => "conv2d",
+            Op::Conv3D => "conv3d",
+            Op::Conv2DDW => "conv2d_dw",
+            Op::ConvTranspose2D => "convT2d",
+            Op::Pool1D => "pool1d",
+            Op::Pool2D => "pool2d",
+            Op::Pool2DBack => "pool2d_b",
+            Op::Upscale => "upscale",
+            Op::Pad => "pad",
+            Op::PadReflect1D => "pad_r1d",
+            Op::Roll => "roll",
+            Op::Arange => "arange",
+            Op::TimestepEmbedding => "timestep_emb",
+            Op::Argsort => "argsort",
+            Op::TopK => "topk",
+            Op::LeakyRelu => "leaky_relu",
+            Op::Tri => "tri",
+            Op::Fill => "fill",
+            Op::FlashAttnExt => "flash_attn",
+            Op::FlashAttnBack => "flash_attn_b",
+            Op::SSMConv => "ssm_conv",
+            Op::SSMScan => "ssm_scan",
+            Op::WinPart => "win_part",
+            Op::WinUnpart => "win_unpart",
+            Op::GetRelPos => "get_rel_pos",
+            Op::AddRelPos => "add_rel_pos",
+            Op::RWKWWKV6 => "rwkv6",
+            Op::GatedLinearAttn => "gl_a",
+            Op::RWKWWKV7 => "rwkv7",
+            Op::SolveTri => "solve_tri",
+            Op::GatedDeltaNet => "gated_delta",
+            Op::Unary => "unary",
+            Op::MapCustom1 => "map1",
+            Op::MapCustom2 => "map2",
+            Op::MapCustom3 => "map3",
+            Op::Custom => "custom",
+            Op::CrossEntropyLoss => "ce_loss",
+            Op::CrossEntropyLossBack => "ce_loss_b",
+            Op::OptStepAdamW => "adamw",
+            Op::OptStepSGD => "sgd",
+            Op::GLU => "glu",
+        }
+    }
+}
+
+// ============================================================================
+// Unary operations
+// ============================================================================
+
+/// Unary operations for the Unary op type
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum UnaryOp {
+    Absolute,
+    Sign,
+    Negate,
+    Step,
+    Tanh,
+    ELU,
+    ReLU,
+    Sigmoid,
+    GELU,
+    GELUQuick,
+    SiLU,
+    HardSwish,
+    HardSigmoid,
+    Exp,
+    ExpM1,
+    Softplus,
+    GELUERF,
+    XIELU,
+    Floor,
+    Ceil,
+    Round,
+    Trunc,
+}
+
+impl UnaryOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            UnaryOp::Absolute => "abs",
+            UnaryOp::Sign => "sgn",
+            UnaryOp::Negate => "neg",
+            UnaryOp::Step => "step",
+            UnaryOp::Tanh => "tanh",
+            UnaryOp::ELU => "elu",
+            UnaryOp::ReLU => "relu",
+            UnaryOp::Sigmoid => "sigmoid",
+            UnaryOp::GELU => "gelu",
+            UnaryOp::GELUQuick => "gelu_quick",
+            UnaryOp::SiLU => "silu",
+            UnaryOp::HardSwish => "hardswish",
+            UnaryOp::HardSigmoid => "hardsigmoid",
+            UnaryOp::Exp => "exp",
+            UnaryOp::ExpM1 => "expm1",
+            UnaryOp::Softplus => "softplus",
+            UnaryOp::GELUERF => "gelu_erf",
+            UnaryOp::XIELU => "xielu",
+            UnaryOp::Floor => "floor",
+            UnaryOp::Ceil => "ceil",
+            UnaryOp::Round => "round",
+            UnaryOp::Trunc => "trunc",
+        }
+    }
+}
+
+// ============================================================================
+// GLU operations
+// ============================================================================
+
+/// Gated Linear Unit operations
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum GLUOp {
+    REGLU,
+    GEGLU,
+    SWIGLU,
+    SWIGLUOAI,
+    GEGLUERF,
+    GEGLUQuick,
+}
+
+impl GLUOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            GLUOp::REGLU => "reglu",
+            GLUOp::GEGLU => "geglu",
+            GLUOp::SWIGLU => "swiglu",
+            GLUOp::SWIGLUOAI => "swiglu_oai",
+            GLUOp::GEGLUERF => "geglu_erf",
+            GLUOp::GEGLUQuick => "geglu_quick",
+        }
+    }
+}
+
+// ============================================================================
+// Tensor flags
+// ============================================================================
+
+bitflags! {
+    /// Flags for tensor properties
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct TensorFlags: i32 {
+        /// Tensor is an input for the compute graph
+        const INPUT = 1;
+        /// Tensor is an output for the compute graph
+        const OUTPUT = 2;
+        /// Tensor contains trainable parameters
+        const PARAM = 4;
+        /// Tensor defines loss for numerical optimization
+        const LOSS = 8;
+        /// Tensor must be computed
+        const COMPUTE = 16;
+    }
+}
+
+// ============================================================================
+// Precision
+// ============================================================================
+
+/// Precision for operations
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum Prec {
+    /// Default precision
+    Default = 0,
+    /// Use F32 precision
+    F32 = 10,
+}
+
+// ============================================================================
+// Hint types
+// ============================================================================
+
+/// Operation hints
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum Hint {
+    /// No hint
+    None = 0,
+    /// First source is Hadamard product
+    Src0IsHadamard = 1,
+}
+
+// ============================================================================
+// Log levels
+// ============================================================================
+
+/// Log levels for output
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum LogLevel {
+    /// No logging
+    None = 0,
+    /// Debug logging
+    Debug = 1,
+    /// Informational logging
+    Info = 2,
+    /// Warning
+    Warn = 3,
+    /// Error
+    Error = 4,
+    /// Continue previous log
+    Cont = 5,
+}
+
+// ============================================================================
+// RoPE types
+// ============================================================================
+
+/// RoPE (Rotary Positional Embedding) types
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum RoPEType {
+    /// Normal RoPE
+    Normal = 0,
+    /// NeoX RoPE
+    NeoX = 2,
+    /// MROPE (Multi-modal RoPE)
+    MROPE = 8,
+    /// Vision RoPE
+    Vision = 24,
+    /// Improved MROPE
+    IMROPE = 40,
+}
+
+impl RoPEType {
+    pub const MROPE_SECTIONS: u32 = 4;
+}
+
+// ============================================================================
+// Triangular types
+// ============================================================================
+
+/// Triangular matrix types
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum TriType {
+    /// Upper triangular with diagonal
+    UpperDiag = 0,
+    /// Upper triangular without diagonal
+    Upper = 1,
+    /// Lower triangular with diagonal
+    LowerDiag = 2,
+    /// Lower triangular without diagonal
+    Lower = 3,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_type_sizes() {
+        assert_eq!(Type::F32.type_size(), 4);
+        assert_eq!(Type::F16.type_size(), 2);
+        assert_eq!(Type::I32.type_size(), 4);
+        assert!(!Type::F32.is_quantized());
+        assert!(Type::Q4_0.is_quantized());
+        assert!(Type::Q8_0.is_quantized());
+    }
+
+    #[test]
+    fn test_op_names() {
+        assert_eq!(Op::Add.name(), "add");
+        assert_eq!(Op::Mul.name(), "mul");
+        assert_eq!(Op::MulMat.name(), "mul_mat");
+    }
+
+    #[test]
+    fn test_op_symbols() {
+        assert_eq!(Op::Add.symbol(), "+");
+        assert_eq!(Op::Mul.symbol(), "*");
+        assert_eq!(Op::MulMat.symbol(), "mm");
+    }
+
+    #[test]
+    fn test_tensor_flags() {
+        let flags = TensorFlags::INPUT | TensorFlags::PARAM;
+        assert!(flags.contains(TensorFlags::INPUT));
+        assert!(flags.contains(TensorFlags::PARAM));
+        assert!(!flags.contains(TensorFlags::OUTPUT));
+    }
+}
