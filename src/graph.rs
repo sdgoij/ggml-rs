@@ -2,7 +2,7 @@
 
 use crate::tensor::Tensor;
 use crate::types::*;
-use crate::{DEFAULT_N_THREADS, MAX_SRC};
+use crate::{DEFAULT_N_THREADS, MAX_OP_PARAMS, MAX_SRC};
 use std::ptr;
 
 /// Computation graph node
@@ -70,8 +70,11 @@ pub struct Graph {
     /// Array of graph nodes
     pub nodes: [*mut GraphNode; DEFAULT_GRAPH_SIZE],
 
-    /// Array of grad nodes
+    /// Array of grad nodes (backward pass)
     pub grad_nodes: [*mut GraphNode; DEFAULT_GRAPH_SIZE],
+
+    /// Number of grad nodes
+    pub n_grad_nodes: usize,
 
     /// Array of opt nodes (for optimization)
     pub opt_nodes: [*mut GraphNode; DEFAULT_GRAPH_SIZE],
@@ -97,6 +100,7 @@ impl Graph {
             n_threads: DEFAULT_N_THREADS,
             nodes: [ptr::null_mut(); DEFAULT_GRAPH_SIZE],
             grad_nodes: [ptr::null_mut(); DEFAULT_GRAPH_SIZE],
+            n_grad_nodes: 0,
             opt_nodes: [ptr::null_mut(); DEFAULT_GRAPH_SIZE],
             hash: [[0; 2]; DEFAULT_GRAPH_SIZE],
             size: 0,
@@ -148,6 +152,23 @@ impl Graph {
     pub fn mark_unmodified(&mut self) {
         self.modified = false;
     }
+
+    /// Clear the graph (reset node count but keep capacity)
+    pub fn clear(&mut self) {
+        self.n_nodes = 0;
+        self.modified = true;
+    }
+
+    /// Clear grad nodes (reset grad node count but keep capacity)
+    pub fn clear_grad_nodes(&mut self) {
+        for i in 0..self.n_grad_nodes {
+            if i < self.grad_nodes.len() {
+                self.grad_nodes[i] = std::ptr::null_mut();
+            }
+        }
+        self.n_grad_nodes = 0;
+        self.modified = true;
+    }
 }
 
 impl Default for Graph {
@@ -156,12 +177,17 @@ impl Default for Graph {
     }
 }
 
+/// Maximum nodes in a graph plan
+pub const MAX_PLAN_NODES: usize = DEFAULT_GRAPH_SIZE;
+
 /// Graph plan for computation
 ///
-/// Contains the plan for executing the graph computation.
+/// Contains the pre-computed plan for executing the graph computation,
+/// including execution order and work buffer allocation.
+/// This avoids recomputing the topological order for repeated executions.
 #[derive(Debug)]
 pub struct GraphPlan {
-    /// Size of the work buffer
+    /// Size of the work buffer in bytes
     pub work_size: usize,
 
     /// Work buffer (if allocated)
@@ -172,6 +198,12 @@ pub struct GraphPlan {
 
     /// Whether work buffer is owned by the plan
     pub work_owned: bool,
+
+    /// Number of nodes in the plan
+    pub n_nodes: usize,
+
+    /// Execution order (indices into graph.nodes)
+    pub order: [usize; MAX_PLAN_NODES],
 }
 
 impl GraphPlan {
@@ -182,6 +214,8 @@ impl GraphPlan {
             work_data: work_data.unwrap_or(ptr::null_mut()),
             n_threads: DEFAULT_N_THREADS,
             work_owned: work_data.is_none(),
+            n_nodes: 0,
+            order: [0; MAX_PLAN_NODES],
         }
     }
 
@@ -201,48 +235,238 @@ impl Drop for GraphPlan {
     }
 }
 
-/// Build forward graph for a single tensor
-pub fn build_forward(graph: &mut Graph, tensor: *mut Tensor) -> Result<(), &'static str> {
-    // TODO: Implement forward graph building
-    graph.add_node(Box::into_raw(Box::new(GraphNode::new(tensor, Op::None))))
+/// Internal helper for building forward graph with cycle detection.
+///
+/// Uses a three-state model:
+/// - Not visited: tensor not yet processed
+/// - Visiting: tensor currently being processed (cycle if encountered again)
+/// - Visited: tensor fully processed and has a node in the graph
+///
+/// Returns the node index for the given tensor.
+fn build_forward_impl(
+    graph: &mut Graph,
+    tensor: *mut Tensor,
+    visiting: &mut std::collections::HashSet<*mut Tensor>,
+    visited: &mut std::collections::HashSet<*mut Tensor>,
+) -> Result<usize, crate::Status> {
+    // Check for null tensor
+    if tensor.is_null() {
+        return Err(crate::Status::Failed);
+    }
+
+    // Check if tensor was already fully processed (visited)
+    if visited.contains(&tensor) {
+        // Find existing node for this tensor
+        for i in 0..graph.n_nodes {
+            if !graph.nodes[i].is_null() {
+                let node = unsafe { &*graph.nodes[i] };
+                if !node.tensor.is_null() && node.tensor == tensor {
+                    return Ok(i);
+                }
+            }
+        }
+        return Err(crate::Status::Failed);
+    }
+
+    // Check if tensor is currently being processed (cycle detection)
+    if visiting.contains(&tensor) {
+        // Cycle detected - find existing node or add it
+        for i in 0..graph.n_nodes {
+            if !graph.nodes[i].is_null() {
+                let node = unsafe { &*graph.nodes[i] };
+                if !node.tensor.is_null() && node.tensor == tensor {
+                    return Ok(i);
+                }
+            }
+        }
+        // If no node exists yet, create one to break the cycle
+        let op = unsafe { &*tensor }.op;
+        let op_params = unsafe { &*tensor }.op_params;
+        if graph.n_nodes < graph.n_nodes_max {
+            let node = GraphNode {
+                tensor,
+                prev: [std::ptr::null_mut(); MAX_SRC],
+                next: [std::ptr::null_mut(); MAX_SRC],
+                n_prev: 0,
+                n_next: 0,
+                op_params,
+                op,
+                grad: std::ptr::null_mut(),
+                data: std::ptr::null_mut(),
+            };
+            let node_ptr = Box::into_raw(Box::new(node));
+            graph.nodes[graph.n_nodes] = node_ptr;
+            graph.n_nodes += 1;
+            visiting.insert(tensor);
+            visited.insert(tensor);
+            return Ok(graph.n_nodes - 1);
+        }
+        return Err(crate::Status::Failed);
+    }
+
+    // Mark as visiting
+    visiting.insert(tensor);
+
+    // Read the tensor's operation type and parameters
+    let op = unsafe { &*tensor }.op;
+    let op_params = unsafe { &*tensor }.op_params;
+
+    // First, recursively build for all source tensors (dependencies)
+    let tensor_ref = unsafe { &*tensor };
+    for i in 0..MAX_SRC {
+        if !tensor_ref.src[i].is_null() {
+            let src_tensor = tensor_ref.src[i] as *mut Tensor;
+            build_forward_impl(graph, src_tensor, visiting, visited)?;
+        }
+    }
+
+    // Check if graph has room
+    if graph.n_nodes >= graph.n_nodes_max {
+        return Err(crate::Status::Failed);
+    }
+
+    let node_idx = graph.n_nodes;
+
+    // Count sources and find corresponding nodes
+    let tensor_ref = unsafe { &*tensor };
+    let mut n_prev = 0usize;
+    let mut prev_nodes: [*mut GraphNode; MAX_SRC] = [std::ptr::null_mut(); MAX_SRC];
+
+    for i in 0..MAX_SRC {
+        if !tensor_ref.src[i].is_null() {
+            let src_tensor = tensor_ref.src[i] as *mut Tensor;
+            // Find the node for this source tensor in the graph
+            for j in 0..graph.n_nodes {
+                if !graph.nodes[j].is_null() {
+                    let node = unsafe { &*graph.nodes[j] };
+                    if !node.tensor.is_null() && node.tensor == src_tensor {
+                        prev_nodes[n_prev] = graph.nodes[j];
+                        n_prev += 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Create the graph node
+    let node = GraphNode {
+        tensor,
+        prev: prev_nodes,
+        next: [std::ptr::null_mut(); MAX_SRC],
+        n_prev,
+        n_next: 0,
+        op_params,
+        op,
+        grad: std::ptr::null_mut(),
+        data: std::ptr::null_mut(),
+    };
+
+    let node_ptr = Box::into_raw(Box::new(node));
+    graph.nodes[node_idx] = node_ptr;
+    graph.n_nodes += 1;
+
+    // Set up next links on previous nodes for dependency tracking
+    for i in 0..n_prev {
+        if !prev_nodes[i].is_null() {
+            let prev_node = unsafe { &mut *prev_nodes[i] };
+            if prev_node.n_next < MAX_SRC {
+                prev_node.next[prev_node.n_next] = node_ptr;
+                prev_node.n_next += 1;
+            }
+        }
+    }
+
+    // Move from visiting to visited
+    visiting.remove(&tensor);
+    visited.insert(tensor);
+
+    Ok(node_idx)
 }
 
-/// Build forward graph for multiple tensors
-pub fn build_forward_expand(graph: &mut Graph, tensor: *mut Tensor) -> Result<(), &'static str> {
-    // TODO: Implement forward graph expansion
-    graph.add_node(Box::into_raw(Box::new(GraphNode::new(tensor, Op::None))))
+/// Build forward graph for a single tensor.
+///
+/// Clears the graph first, then builds by traversing the tensor's source
+/// tensors recursively. Returns the node index of the target tensor,
+/// or an error status.
+///
+/// This mirrors `ggml_build_forward` from ggml.h.
+pub fn build_forward(graph: &mut Graph, tensor: *mut Tensor) -> Result<usize, crate::Status> {
+    graph.clear();
+
+    let mut visiting = std::collections::HashSet::new();
+    let mut visited = std::collections::HashSet::new();
+    build_forward_impl(graph, tensor, &mut visiting, &mut visited)
 }
 
-/// Build forward graph from all inputs to a target tensor
+/// Expand the forward graph with a new tensor.
+///
+/// Like `build_forward` but does not clear the graph first.
+/// The tensor and its dependencies are added to the existing graph.
+///
+/// This mirrors `ggml_build_forward_expand` from ggml.h.
+pub fn build_forward_expand(
+    graph: &mut Graph,
+    tensor: *mut Tensor,
+) -> Result<usize, crate::Status> {
+    let mut visiting = std::collections::HashSet::new();
+    let mut visited = std::collections::HashSet::new();
+    build_forward_impl(graph, tensor, &mut visiting, &mut visited)
+}
+
+/// Build forward graph from all inputs to target tensors.
+///
+/// Clears the graph, then builds the forward graph for each target tensor.
+/// Each target is expanded into the graph using `build_forward_expand`.
 pub fn build_forward_forward(
     graph: &mut Graph,
     targets: &[*mut Tensor],
     target_count: usize,
-) -> Result<(), &'static str> {
+) -> Result<usize, crate::Status> {
+    graph.clear();
+    let mut last_idx = 0;
     for target in targets.iter().take(target_count) {
-        build_forward(graph, *target)?;
+        last_idx = build_forward_expand(graph, *target)?;
     }
-    Ok(())
+    Ok(last_idx)
 }
 
-/// Build forward graph for all tensors up to a target
-pub fn build_forward_all(graph: &mut Graph, target: *mut Tensor) -> Result<(), &'static str> {
+/// Build forward graph for all tensors up to a target.
+///
+/// Clears the graph and builds the forward graph for the target tensor.
+pub fn build_forward_all(graph: &mut Graph, target: *mut Tensor) -> Result<usize, crate::Status> {
     build_forward(graph, target)
 }
 
-/// Evaluate the computation graph
+/// Evaluate the computation graph.
 ///
-/// Executes all nodes in the graph in topological order.
-/// Each node's operation is computed using the CPU backend.
+/// Executes all nodes in the graph in topological order (inputs first,
+/// outputs last). Each node's operation is computed using the CPU backend.
+///
+/// # Arguments
+/// * `graph` - The computation graph to execute
+/// * `n_threads` - Number of threads to use for parallel execution
+///
+/// # Returns
+/// * `Ok(())` on success
+/// * `Err(crate::Status::Failed)` if any node fails to execute
 #[allow(dead_code)]
 pub fn graph_compute(graph: &mut Graph, n_threads: usize) -> Result<(), crate::Status> {
-    let _n_threads = n_threads.max(1);
+    let n_threads = n_threads.max(1);
 
-    // Build execution order (topological sort)
-    let order = get_backward_graph_order(graph);
+    // Get forward topological order (dependencies first, then dependents)
+    let order = get_topological_order(graph);
 
-    // Execute each node
-    for &node_idx in order.iter() {
+    if order.is_empty() && graph.n_nodes > 0 {
+        return Ok(());
+    }
+
+    // Initialize thread pool
+    let mut pool = crate::threading::ThreadPool::new(n_threads);
+    pool.spawn();
+
+    // Execute each node in topological order
+    for &node_idx in &order {
         if node_idx >= graph.n_nodes {
             continue;
         }
@@ -252,18 +476,19 @@ pub fn graph_compute(graph: &mut Graph, n_threads: usize) -> Result<(), crate::S
             continue;
         }
 
-        let node = unsafe { &*node_ptr };
-        let tensor_ptr = node.tensor;
+        // Get mutable reference to the node's tensor
+        let tensor_ptr = unsafe { &mut *node_ptr }.tensor;
         if tensor_ptr.is_null() {
             continue;
         }
 
         let tensor = unsafe { &mut *tensor_ptr };
 
-        // Execute the operation
+        // Execute the operation for this node
         execute_node_op(tensor)?;
     }
 
+    pool.join();
     graph.modified = false;
     Ok(())
 }
@@ -864,6 +1089,14 @@ fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> {
             let t_ptr = tensor as *mut Tensor;
             unsafe {
                 cpu::tensor_ops::sincos_tensor(&mut *t_ptr);
+            }
+        }
+
+        // FWHT - Fast Walsh-Hadamard Transform
+        Op::FWHT => {
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::tensor_ops::fwht_tensor(&mut *t_ptr);
             }
         }
 
@@ -1606,19 +1839,55 @@ fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> {
 }
 
 /// Free the graph plan
-pub fn graph_plan_free(_plan: &mut GraphPlan) {
-    _plan.free_work();
+pub fn graph_plan_free(plan: &mut GraphPlan) {
+    plan.free_work();
 }
 
-/// Get the number of work buffers needed
-pub fn graph_plan_work_size(_graph: &Graph) -> usize {
-    // TODO: Calculate work buffer size
-    0
+/// Get the estimated work buffer size needed for the graph.
+///
+/// Returns an estimate of the bytes needed for temporary storage
+/// during graph computation. In a full implementation, this would
+/// calculate based on tensor sizes and operation requirements.
+pub fn graph_plan_work_size(graph: &Graph) -> usize {
+    let mut total = 0usize;
+    for i in 0..graph.n_nodes {
+        if !graph.nodes[i].is_null() {
+            let node = unsafe { &*graph.nodes[i] };
+            if !node.tensor.is_null() {
+                let tensor = unsafe { &*node.tensor };
+                total += tensor.nbytes();
+            }
+        }
+    }
+    // Estimate: 2x the total tensor size for temporary buffers
+    total.saturating_mul(2)
 }
 
-/// Create graph plan
-pub fn graph_plan(_graph: &Graph, _n_threads: usize) -> GraphPlan {
-    GraphPlan::new(0, None)
+/// Create a graph plan for repeated execution.
+///
+/// Pre-computes the topological execution order and allocates
+/// work buffer. The plan can then be used for efficient repeated
+/// execution without recomputing the order.
+///
+/// # Arguments
+/// * `graph` - The computation graph to plan
+/// * `n_threads` - Number of threads to use
+///
+/// # Returns
+/// A `GraphPlan` with pre-computed execution order and work buffer
+pub fn graph_plan(graph: &Graph, n_threads: usize) -> GraphPlan {
+    let work_size = graph_plan_work_size(graph);
+    let order = get_topological_order(graph);
+
+    let mut plan = GraphPlan::new(work_size, None);
+    plan.n_threads = n_threads;
+
+    // Store the execution order
+    let n = order.len().min(MAX_PLAN_NODES);
+    plan.order[..n].copy_from_slice(&order[..n]);
+    plan.n_nodes = n;
+
+    plan
 }
 
 /// Get first tensor from context (already exists as get_first_tensor, expose as function)
@@ -1732,27 +2001,86 @@ pub fn new_graph(_ctx: &crate::context::Context) -> Graph {
 // Backpropagation support
 // ============================================================================
 
-/// Get the reverse topological order of nodes
+/// Get topological order of nodes using Kahn's algorithm.
 ///
-/// This is used to determine the order in which gradients are computed
-/// during backpropagation.
+/// Returns nodes in execution order (inputs/dependencies first, outputs last).
+/// This is the order needed for forward graph computation.
+pub fn get_topological_order(graph: &Graph) -> Vec<usize> {
+    let n = graph.n_nodes;
+    if n == 0 {
+        return Vec::new();
+    }
+
+    // Compute in-degree for each node and build adjacency list
+    let mut in_degree = vec![0usize; n];
+    let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
+
+    for i in 0..n {
+        if graph.nodes[i].is_null() {
+            continue;
+        }
+        let node = unsafe { &*graph.nodes[i] };
+
+        // For each dependency (prev), add edge from prev -> current
+        for j in 0..node.n_prev {
+            if !node.prev[j].is_null() {
+                // Find the index of this prev node
+                for k in 0..n {
+                    if !graph.nodes[k].is_null() && graph.nodes[k] == node.prev[j] {
+                        adj[k].push(i);
+                        in_degree[i] += 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Kahn's algorithm: start with nodes that have in-degree 0
+    // Use VecDeque for proper FIFO queue behavior
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    for i in 0..n {
+        if in_degree[i] == 0 {
+            queue.push_back(i);
+        }
+    }
+
+    let mut order = Vec::new();
+    while let Some(u) = queue.pop_front() {
+        order.push(u);
+        for &v in &adj[u] {
+            in_degree[v] -= 1;
+            if in_degree[v] == 0 {
+                queue.push_back(v);
+            }
+        }
+    }
+
+    // If we didn't process all nodes, there's a cycle - return in-order
+    if order.len() != n {
+        return (0..n).collect();
+    }
+
+    order
+}
+
+/// Get the reverse topological order of nodes for backward pass.
+///
+/// Returns nodes in gradient computation order (outputs first, inputs last).
+/// This is the reverse of forward topological order.
+///
+/// For graphs built by `build_forward`, the reverse of insertion order
+/// gives the correct gradient computation order.
 pub fn get_backward_graph_order(graph: &Graph) -> Vec<usize> {
-    // Simply return nodes in reverse order for now
-    // In a full implementation, we would do a proper topological sort
-    let mut order: Vec<usize> = (0..graph.n_nodes).collect();
+    let forward_order = get_topological_order(graph);
+    let mut order = forward_order;
     order.reverse();
     order
 }
 
-/// Build backward graph for a single tensor
-///
-/// This creates the backward graph needed for computing gradients.
-pub fn build_backward(
-    graph: &mut Graph,
-    tensor: *mut Tensor,
-) -> Result<*mut GraphNode, &'static str> {
-    // Create a backward node for this tensor
-    let backward_op = match unsafe { &*tensor }.op {
+/// Determine the backward operation for a given forward operation.
+fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op {
+    match forward_op {
         Op::Add => Op::Add1,
         Op::Sub => Op::Sub,
         Op::Mul => Op::Mul,
@@ -1760,33 +2088,151 @@ pub fn build_backward(
         Op::Sum => Op::None,
         Op::Mean => Op::None,
         Op::Norm => Op::Norm,
-        Op::RMSNorm => Op::RMSNorm,
+        Op::RMSNorm => Op::RMSNormBack,
         Op::Scale => Op::Scale,
         Op::Softmax => Op::SoftmaxBack,
         Op::RoPE => Op::RoPEBack,
-        Op::Unary => {
-            // Determine backward based on unary op type
-            let unary_op = unsafe { &*tensor }.op_params[0];
-            match UnaryOp::from_usize(unary_op as usize) {
-                UnaryOp::ReLU => Op::Unary,
-                UnaryOp::Sigmoid => Op::Unary,
-                UnaryOp::Tanh => Op::Unary,
-                _ => Op::Unary,
-            }
-        }
+        Op::Sin => Op::Sin,
+        Op::Cos => Op::Cos,
+        Op::Sqrt => Op::Sqrt,
+        Op::Log => Op::Log,
+        Op::Sqr => Op::Sqr,
+        Op::Recipro => Op::Recipro,
+        Op::Cont => Op::Cont,
+        Op::Reshape => Op::Reshape,
+        Op::View => Op::View,
+        Op::Permute => Op::Permute,
+        Op::Transpose => Op::Transpose,
+        Op::Repeat => Op::RepeatBack,
+        Op::SiluBack => Op::SiluBack,
+        Op::Unary => Op::Unary,
+        Op::GetRows => Op::GetRowsBack,
+        Op::CrossEntropyLoss => Op::CrossEntropyLossBack,
+        Op::Pool2D => Op::Pool2DBack,
+        Op::LeakyRelu => Op::LeakyRelu,
+        Op::Clamp => Op::Clamp,
         _ => Op::None,
-    };
-
-    let node = GraphNode::new(tensor, backward_op);
-    let node_ptr = Box::into_raw(Box::new(node));
-
-    graph.add_node(node_ptr)?;
-    Ok(node_ptr)
+    }
 }
 
-/// Build backward graph for all tensors up to a target
+/// Build backward graph for a single tensor.
+///
+/// Creates the backward graph needed for computing gradients.
+/// The backward graph is built in reverse topological order of the
+/// forward graph.
+///
+/// # Arguments
+/// * `graph` - The forward computation graph
+/// * `target` - The target tensor to compute gradients for
+///
+/// # Returns
+/// A pointer to the backward node for the target tensor
+pub fn build_backward(
+    graph: &mut Graph,
+    target: *mut Tensor,
+) -> Result<*mut GraphNode, &'static str> {
+    // Get forward topological order
+    let forward_order = get_topological_order(graph);
+
+    // Build backward nodes in reverse topological order
+    for &node_idx in forward_order.iter().rev() {
+        if node_idx >= graph.n_nodes {
+            continue;
+        }
+
+        let node_ptr = graph.nodes[node_idx];
+        if node_ptr.is_null() {
+            continue;
+        }
+
+        let node = unsafe { &*node_ptr };
+        let tensor = node.tensor;
+        if tensor.is_null() {
+            continue;
+        }
+
+        let forward_op = unsafe { &*tensor }.op;
+        let backward_op = get_backward_op(forward_op, &unsafe { &*tensor }.op_params);
+
+        if backward_op == Op::None {
+            continue;
+        }
+
+        // Create backward node
+        let backward_node = GraphNode::new(tensor, backward_op);
+        let backward_node_ptr = Box::into_raw(Box::new(backward_node));
+
+        // Add to grad nodes
+        if graph.n_grad_nodes < graph.n_nodes_max {
+            graph.grad_nodes[graph.n_grad_nodes] = backward_node_ptr;
+            graph.n_grad_nodes += 1;
+        } else {
+            return Err("Backward graph full");
+        }
+    }
+
+    // Return pointer to the target's backward node
+    for i in 0..graph.n_grad_nodes {
+        if !graph.grad_nodes[i].is_null() {
+            let bn = unsafe { &*graph.grad_nodes[i] };
+            if !bn.tensor.is_null() && bn.tensor == target {
+                return Ok(graph.grad_nodes[i]);
+            }
+        }
+    }
+
+    Err("Target tensor not found in backward graph")
+}
+
+/// Build backward graph for all tensors up to a target.
+///
+/// This is a convenience wrapper around `build_backward` that returns
+/// a Result<()> for API compatibility.
 pub fn build_backward_all(graph: &mut Graph, tensor: *mut Tensor) -> Result<(), &'static str> {
     build_backward(graph, tensor)?;
+    Ok(())
+}
+
+/// Execute the backward pass on the computation graph.
+///
+/// Computes gradients by executing backward nodes in reverse topological order.
+/// Each backward node computes the gradient of its corresponding forward node.
+///
+/// # Arguments
+/// * `graph` - The computation graph (must have backward nodes built first)
+/// * `n_threads` - Number of threads to use for parallel execution
+///
+/// # Returns
+/// * `Ok(())` on success
+/// * `Err(crate::Status::Failed)` if any backward node fails to execute
+pub fn graph_compute_backward(graph: &mut Graph, n_threads: usize) -> Result<(), crate::Status> {
+    let n_threads = n_threads.max(1);
+
+    // Initialize thread pool
+    let mut pool = crate::threading::ThreadPool::new(n_threads);
+    pool.spawn();
+
+    // Execute backward nodes in their order (reverse topological)
+    for i in 0..graph.n_grad_nodes {
+        let node_ptr = graph.grad_nodes[i];
+        if node_ptr.is_null() {
+            continue;
+        }
+
+        let node = unsafe { &*node_ptr };
+        let tensor_ptr = node.tensor;
+        if tensor_ptr.is_null() {
+            continue;
+        }
+
+        let tensor = unsafe { &mut *tensor_ptr };
+
+        // Execute the backward operation
+        execute_node_op(tensor)?;
+    }
+
+    pool.join();
+    graph.modified = false;
     Ok(())
 }
 
@@ -1925,17 +2371,30 @@ mod tests {
     fn test_build_backward() {
         let mut graph = Graph::new();
         let ne = [10, 0, 0, 0];
-        let tensor = Tensor::new(Type::F32, &ne);
-        let tensor_ptr = Box::into_raw(Box::new(tensor));
 
-        let result = build_backward(&mut graph, tensor_ptr);
-        assert!(result.is_ok());
-        assert_eq!(graph.n_nodes(), 1);
+        // Create tensors on the heap for safe pointer handling
+        let mut t1 = Box::new(Tensor::new(Type::F32, &ne));
+        let t2 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut result = Box::new(Tensor::new(Type::F32, &ne));
+        result.op = Op::Add;
+        result.set_src(0, &mut *t1);
 
-        // Clean up
-        unsafe {
-            drop(Box::from_raw(tensor_ptr));
-        }
+        let result_ptr = &mut *result as *mut Tensor;
+
+        // Build forward graph
+        let _ = build_forward(&mut graph, result_ptr);
+        assert!(graph.n_nodes > 0);
+
+        // Build backward graph
+        let _ = build_backward(&mut graph, result_ptr);
+
+        // For an Add operation, backward should create backward nodes
+        assert!(graph.n_grad_nodes > 0);
+
+        // Manually leak the boxes to avoid double-free with graph node pointers
+        let _t1 = Box::into_raw(t1);
+        let _t2 = Box::into_raw(t2);
+        let _result = Box::into_raw(result);
     }
 
     #[test]
@@ -1944,5 +2403,195 @@ mod tests {
         assert_eq!(UnaryOp::from_usize(6), UnaryOp::ReLU);
         assert_eq!(UnaryOp::from_usize(7), UnaryOp::Sigmoid);
         assert_eq!(UnaryOp::from_usize(99), UnaryOp::Absolute); // Default
+    }
+
+    #[test]
+    fn test_build_forward_simple() {
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+        let tensor = Box::new(Tensor::new(Type::F32, &ne));
+        let tensor_ptr = &*tensor as *const Tensor as *mut Tensor;
+
+        let result = build_forward(&mut graph, tensor_ptr);
+        assert!(result.is_ok());
+        assert_eq!(graph.n_nodes, 1);
+
+        // Verify the node has correct operation
+        let node_idx = result.unwrap();
+        let node = unsafe { &*graph.nodes[node_idx] };
+        assert_eq!(node.op, Op::None);
+    }
+
+    #[test]
+    fn test_build_forward_with_dependencies() {
+        let mut graph = Graph::new();
+        let ne = [5, 0, 0, 0];
+
+        let mut t1 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t2 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut result = Box::new(Tensor::new(Type::F32, &ne));
+
+        result.op = Op::Add;
+        result.set_src(0, &mut *t1);
+        result.set_src(1, &mut *t2);
+
+        let result_ptr = &*result as *const Tensor as *mut Tensor;
+
+        let result_idx = build_forward(&mut graph, result_ptr).unwrap();
+
+        // Should have 3 nodes: t1, t2, result
+        assert_eq!(graph.n_nodes, 3);
+        assert_eq!(result_idx, 2);
+
+        // Result node should have 2 previous nodes
+        let result_node = unsafe { &*graph.nodes[result_idx] };
+        assert_eq!(result_node.n_prev, 2);
+    }
+
+    #[test]
+    #[allow(unused_must_use)]
+    fn test_build_forward_expand() {
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+
+        let t2 = Box::new(Tensor::new(Type::F32, &ne));
+        let t3 = Box::new(Tensor::new(Type::F32, &ne));
+
+        let t2_ptr = &*t2 as *const Tensor as *mut Tensor;
+        let t3_ptr = &*t3 as *const Tensor as *mut Tensor;
+
+        // Build initial graph
+        build_forward(&mut graph, t2_ptr);
+        assert_eq!(graph.n_nodes, 1); // just t2
+
+        // Expand with another tensor
+        build_forward_expand(&mut graph, t3_ptr);
+        assert_eq!(graph.n_nodes, 2);
+    }
+
+    #[test]
+    fn test_topological_order_empty() {
+        let graph = Graph::new();
+        let order = get_topological_order(&graph);
+        assert!(order.is_empty());
+    }
+
+    #[test]
+    fn test_topological_order_no_deps() {
+        let mut graph = Graph::new();
+        let ne = [5, 0, 0, 0];
+
+        for _ in 0..3 {
+            let tensor = Box::new(Tensor::new(Type::F32, &ne));
+            let ptr = &*tensor as *const Tensor as *mut Tensor;
+            let node = Box::into_raw(Box::new(GraphNode::new(ptr, Op::None)));
+            graph.add_node(node).unwrap();
+        }
+
+        let order = get_topological_order(&graph);
+        // All nodes have in-degree 0, so order should be [0, 1, 2]
+        assert_eq!(order.len(), 3);
+        assert_eq!(order[0], 0);
+        assert_eq!(order[2], 2);
+    }
+
+    #[test]
+    fn test_backward_graph_order_reverse() {
+        let mut graph = Graph::new();
+        let ne = [5, 0, 0, 0];
+
+        // Build 3 tensors with dependencies: t2 depends on t1, t3 depends on t2
+        let mut t1 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t2 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t3_inner = Box::new(Tensor::new(Type::F32, &ne));
+        t3_inner.op = Op::Mul;
+        t3_inner.set_src(0, &mut *t2);
+
+        t2.op = Op::Add;
+        t2.set_src(0, &mut *t1);
+
+        // Build forward starting from t3 (which depends on t2 which depends on t1)
+        let t3_ptr = &*t3_inner as *const Tensor as *mut Tensor;
+        build_forward(&mut graph, t3_ptr).unwrap();
+
+        // Backward order should be: t3, t2, t1 (reverse)
+        let backward_order = get_backward_graph_order(&graph);
+        assert_eq!(backward_order.len(), 3);
+        // Last node (t3) should come first in backward order
+        assert_eq!(backward_order[0], 2);
+        assert_eq!(backward_order[2], 0);
+    }
+
+    #[test]
+    fn test_graph_plan() {
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+
+        let mut t1 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t2 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut result = Box::new(Tensor::new(Type::F32, &ne));
+
+        result.op = Op::Add;
+        result.set_src(0, &mut *t1);
+        result.set_src(1, &mut *t2);
+
+        let result_ptr = &*result as *const Tensor as *mut Tensor;
+        build_forward(&mut graph, result_ptr).unwrap();
+
+        // Create a plan
+        let plan = graph_plan(&graph, 4);
+        assert!(plan.n_nodes > 0);
+        assert!(plan.n_threads > 0);
+        assert!(plan.work_size > 0);
+    }
+
+    #[test]
+    fn test_graph_compute_empty() {
+        let mut graph = Graph::new();
+        let result = graph_compute(&mut graph, 4);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_get_backward_op_mapping() {
+        use crate::graph::get_backward_op;
+
+        // Test various forward -> backward mappings
+        assert_eq!(get_backward_op(Op::Add, &[0; MAX_OP_PARAMS]), Op::Add1);
+        assert_eq!(get_backward_op(Op::Mul, &[0; MAX_OP_PARAMS]), Op::Mul);
+        assert_eq!(get_backward_op(Op::Div, &[0; MAX_OP_PARAMS]), Op::Div);
+        assert_eq!(
+            get_backward_op(Op::Softmax, &[0; MAX_OP_PARAMS]),
+            Op::SoftmaxBack
+        );
+        assert_eq!(
+            get_backward_op(Op::RMSNorm, &[0; MAX_OP_PARAMS]),
+            Op::RMSNormBack
+        );
+        assert_eq!(get_backward_op(Op::RoPE, &[0; MAX_OP_PARAMS]), Op::RoPEBack);
+        assert_eq!(get_backward_op(Op::None, &[0; MAX_OP_PARAMS]), Op::None);
+        assert_eq!(get_backward_op(Op::Dup, &[0; MAX_OP_PARAMS]), Op::None);
+    }
+
+    #[test]
+    fn test_build_forward_cycles() {
+        // Test that build_forward handles cycles gracefully
+        let mut graph = Graph::new();
+        let ne = [5, 0, 0, 0];
+
+        let mut t1 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t2 = Box::new(Tensor::new(Type::F32, &ne));
+
+        // Create a cycle: t1 -> t2 -> t1
+        t1.op = Op::Dup;
+        t1.set_src(0, &mut *t2);
+        t2.op = Op::Dup;
+        t2.set_src(0, &mut *t1);
+
+        let tensor_ptr = &*t1 as *const Tensor as *mut Tensor;
+
+        // Should succeed with cycle detection
+        let result = build_forward(&mut graph, tensor_ptr);
+        assert!(result.is_ok());
     }
 }

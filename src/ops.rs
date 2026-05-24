@@ -1512,6 +1512,294 @@ pub fn compute_cumsum(a: &[f32], dst: &mut [f32], n: usize) {
     }
 }
 
+// ============================================================================
+// New operations from ggml - builder functions
+// ============================================================================
+
+/// Fast Walsh-Hadamard Transform
+///
+/// Computes the Walsh-Hadamard transform in-place on the tensor.
+/// The Walsh-Hadamard transform is a linear transformation that can be computed
+/// in O(n log n) time using a butterfly pattern.
+///
+/// # Arguments
+/// * `tensor` - Input tensor (will be transformed in place)
+pub fn fwht(tensor: &Tensor) -> Tensor {
+    let mut result = Tensor::new(tensor.type_, &tensor.ne);
+    result.op = Op::FWHT;
+    result
+}
+
+/// SSM Convolution (State Space Model)
+///
+/// Part of the Mamba architecture. Applies a 1D causal convolution with
+/// selective states to the input sequence.
+///
+/// # Arguments
+/// * `tensor` - Input sequence tensor (shape: [seq_len, channels, 1, 1])
+/// * `weights` - Convolution kernel weights
+/// * `kernel_size` - Size of the 1D convolution kernel
+pub fn ssm_conv(tensor: &Tensor, weights: &Tensor, kernel_size: i32) -> Tensor {
+    let mut result = Tensor::new(tensor.type_, &tensor.ne);
+    result.op = Op::SSMConv;
+    result.op_params[0] = kernel_size;
+    result
+}
+
+/// SSM Scan (State Space Model Scan)
+///
+/// The core of the Mamba architecture. Performs a parallel scan with
+/// selective state accumulation.
+///
+/// # Arguments
+/// * `x` - Input tensor
+/// * `B` - B parameters (state expansion)
+/// * `C` - C parameters (output mixing)
+/// * `delta` - Delta parameters (input gating)
+/// * `A` - A parameters (state decay)
+/// * `delta_bias` - Optional delta bias
+/// * `d_rank` - Rank of the internal state
+/// * `d_state` - Number of states
+/// * `n_groups` - Number of groups for grouped operation
+pub fn ssm_scan(
+    x: &Tensor,
+    b: &Tensor,
+    c: &Tensor,
+    delta: &Tensor,
+    a: &Tensor,
+    delta_bias: Option<&Tensor>,
+    d_rank: i32,
+    d_state: i32,
+    conv_kernel: i32,
+    n_groups: i32,
+) -> Tensor {
+    let mut result = Tensor::new(x.type_, &x.ne);
+    result.op = Op::SSMScan;
+    result.op_params[0] = d_rank;
+    result.op_params[1] = d_state;
+    result.op_params[2] = conv_kernel;
+    result.op_params[3] = n_groups;
+    result
+}
+
+/// RWKV v6 Time Mixing (WKV6)
+///
+/// Implements the time-mixing operation from RWKV v6 with
+/// exponential moving average and time decay.
+///
+/// # Arguments
+/// * `x` - Input tensor
+/// * `k` - K parameters
+/// * `v` - V parameters
+/// * `w` - W parameters (time decay)
+/// * `q` - Q parameters
+/// * `d_rank` - Rank of the internal state
+/// * `d_embd` - Embedding dimension
+/// * `time_shift` - Whether to shift time indices
+pub fn rwwk_wkv6(
+    x: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    w: &Tensor,
+    q: &Tensor,
+    d_rank: i32,
+    d_embd: i32,
+    time_shift: i32,
+) -> Tensor {
+    let mut result = Tensor::new(x.type_, &x.ne);
+    result.op = Op::RWKWWKV6;
+    result.op_params[0] = d_rank;
+    result.op_params[1] = d_embd;
+    result.op_params[2] = time_shift;
+    result
+}
+
+/// RWKV v7 Time Mixing (WKV7)
+///
+/// Improved RWKV time-mixing with log-space time decay.
+///
+/// # Arguments
+/// * `x` - Input tensor
+/// * `k` - K parameters
+/// * `v` - V parameters
+/// * `w` - W parameters (time decay)
+/// * `q` - Q parameters
+/// * `inp_ff` - Input feed-forward tensor
+/// * `d_rank` - Rank of the internal state
+/// * `d_embd` - Embedding dimension
+/// * `time_shift` - Whether to shift time indices
+/// * `time_base` - Base for time decay calculation
+pub fn rwwk_wkv7(
+    x: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    w: &Tensor,
+    q: &Tensor,
+    inp_ff: &Tensor,
+    d_rank: i32,
+    d_embd: i32,
+    time_shift: i32,
+    time_base: f32,
+) -> Tensor {
+    let mut result = Tensor::new(x.type_, &x.ne);
+    result.op = Op::RWKWWKV7;
+    result.op_params[0] = d_rank;
+    result.op_params[1] = d_embd;
+    result.op_params[2] = time_shift;
+    result.op_params[3] = time_base.to_bits() as i32;
+    result
+}
+
+/// Gated Linear Attention
+///
+/// Implements the gated linear attention mechanism.
+///
+/// # Arguments
+/// * `q` - Query tensor
+/// * `k` - Key tensor
+/// * `v` - Value tensor
+/// * `d_rank` - Rank of the internal state
+/// * `d_embd` - Embedding dimension
+pub fn gated_linear_attn(q: &Tensor, k: &Tensor, v: &Tensor, d_rank: i32, d_embd: i32) -> Tensor {
+    let mut result = Tensor::new(q.type_, &q.ne);
+    result.op = Op::GatedLinearAttn;
+    result.op_params[0] = d_rank;
+    result.op_params[1] = d_embd;
+    result
+}
+
+/// Gated DeltaNet
+///
+/// Implements the DeltaNet architecture with delta gating.
+/// A state space model with learnable delta gating mechanism.
+///
+/// # Arguments
+/// * `x` - Input tensor
+/// * `k` - K parameters
+/// * `v` - V parameters
+/// * `delta` - Delta parameters
+/// * `A` - A parameters (state decay)
+/// * `B` - B parameters
+/// * `C` - C parameters
+/// * `d_rank` - Rank of the internal state
+/// * `d_embd` - Embedding dimension
+/// * `log_t_max` - Maximum log timestep
+pub fn gated_delta_net(
+    x: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    delta: &Tensor,
+    a: &Tensor,
+    b: &Tensor,
+    c: &Tensor,
+    d_rank: i32,
+    d_embd: i32,
+    log_t_max: f32,
+) -> Tensor {
+    let mut result = Tensor::new(x.type_, &x.ne);
+    result.op = Op::GatedDeltaNet;
+    result.op_params[0] = d_rank;
+    result.op_params[1] = d_embd;
+    result.op_params[2] = log_t_max.to_bits() as i32;
+    result
+}
+
+/// Get Relative Position Embeddings
+///
+/// Returns a tensor containing relative position embeddings.
+/// Used in Swin Transformer and similar architectures.
+///
+/// # Arguments
+/// * `win_size` - Window size
+/// * `rel_size` - Relative size
+/// * `heads` - Number of attention heads
+pub fn get_rel_pos(win_size: i32, rel_size: i32, heads: i32) -> Tensor {
+    let ne = [(rel_size * heads) as i64, win_size as i64, 0, 0];
+    let mut result = Tensor::new(Type::F32, &ne);
+    result.op = Op::GetRelPos;
+    result
+}
+
+/// Add Relative Position Embeddings
+///
+/// Adds position embeddings to the input tensor element-wise.
+///
+/// # Arguments
+/// * `tensor` - Input tensor
+/// * `pos` - Position embedding tensor
+pub fn add_rel_pos(tensor: &Tensor, pos: &Tensor) -> Tensor {
+    let mut result = Tensor::new(tensor.type_, &tensor.ne);
+    result.op = Op::AddRelPos;
+    result
+}
+
+/// Window Partition (Swin Transformer)
+///
+/// Partitions a tensor into non-overlapping windows.
+/// Used in Swin Transformer for efficient attention computation.
+///
+/// # Arguments
+/// * `tensor` - Input tensor
+/// * `win_size` - Window size
+/// * `shift_size` - Shift size for shifted windows
+/// * `n_chunks` - Number of chunks
+pub fn win_part(tensor: &Tensor, win_size: i32, shift_size: i32, n_chunks: i32) -> Tensor {
+    let mut result = Tensor::new(tensor.type_, &tensor.ne);
+    result.op = Op::WinPart;
+    result.op_params[0] = win_size;
+    result.op_params[1] = shift_size;
+    result.op_params[2] = n_chunks;
+    result
+}
+
+/// Window Unpartition (Swin Transformer)
+///
+/// Reconstructs a tensor from partitioned windows.
+/// The inverse operation of win_part.
+///
+/// # Arguments
+/// * `tensor` - Input tensor (partitioned windows)
+/// * `win_size` - Window size
+/// * `shift_size` - Shift size for shifted windows
+/// * `n_chunks` - Number of chunks
+pub fn win_unpart(tensor: &Tensor, win_size: i32, shift_size: i32, n_chunks: i32) -> Tensor {
+    let mut result = Tensor::new(tensor.type_, &tensor.ne);
+    result.op = Op::WinUnpart;
+    result.op_params[0] = win_size;
+    result.op_params[1] = shift_size;
+    result.op_params[2] = n_chunks;
+    result
+}
+
+/// Triangular Matrix Operation
+///
+/// Extracts or creates a triangular matrix from the input.
+///
+/// # Arguments
+/// * `tensor` - Input tensor
+/// * `tri_type` - Type of triangular operation (UpperDiag, Upper, LowerDiag, Lower)
+pub fn tri(tensor: &Tensor, tri_type: i32) -> Tensor {
+    let mut result = Tensor::new(tensor.type_, &tensor.ne);
+    result.op = Op::Tri;
+    result.op_params[0] = tri_type;
+    result
+}
+
+/// Solve Triangular System
+///
+/// Solves the system Ax = b where A is a triangular matrix.
+///
+/// # Arguments
+/// * `a` - Triangular matrix A
+/// * `b` - Right-hand side vector b
+/// * `trans` - Whether to use A^T instead of A (0 = no, 1 = yes)
+pub fn solve_tri(a: &Tensor, b: &Tensor, trans: i32) -> Tensor {
+    let mut result = Tensor::new(a.type_, &b.ne);
+    result.op = Op::SolveTri;
+    result.op_params[0] = trans;
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3099,5 +3387,193 @@ mod tests {
         // Swap 0 and 1
         let result = permute_strides(&nb, 1, 0, 2, 3);
         assert_eq!(result, [40, 4, 400, 4000]);
+    }
+
+    // ========================================================================
+    // Tests for new operations from ggml
+    // ========================================================================
+
+    #[test]
+    fn test_fwht_op() {
+        let ne = [8, 1, 1, 1];
+        let tensor = Tensor::new(Type::F32, &ne);
+        let result = fwht(&tensor);
+        assert_eq!(result.op, Op::FWHT);
+        assert_eq!(result.ne, ne);
+    }
+
+    #[test]
+    fn test_ssm_conv_op() {
+        let ne = [10, 4, 1, 1];
+        let tensor = Tensor::new(Type::F32, &ne);
+        let weights = Tensor::new(Type::F32, &[3, 1, 1, 1]);
+        let result = ssm_conv(&tensor, &weights, 3);
+        assert_eq!(result.op, Op::SSMConv);
+        assert_eq!(result.ne, ne);
+    }
+
+    #[test]
+    fn test_ssm_scan_op() {
+        let ne = [10, 4, 1, 1];
+        let x = Tensor::new(Type::F32, &ne);
+        let b = Tensor::new(Type::F32, &[10, 2, 1, 1]);
+        let c = Tensor::new(Type::F32, &[10, 2, 1, 1]);
+        let delta = Tensor::new(Type::F32, &ne);
+        let a = Tensor::new(Type::F32, &[4, 1, 1, 1]);
+        let result = ssm_scan(&x, &b, &c, &delta, &a, None, 2, 4, 3, 1);
+        assert_eq!(result.op, Op::SSMScan);
+        assert_eq!(result.ne, ne);
+        assert_eq!(result.op_params[0], 2); // d_rank
+        assert_eq!(result.op_params[1], 4); // d_state
+        assert_eq!(result.op_params[2], 3); // conv_kernel
+        assert_eq!(result.op_params[3], 1); // n_groups
+    }
+
+    #[test]
+    fn test_rwwk_wkv6_op() {
+        let ne = [10, 8, 1, 1];
+        let x = Tensor::new(Type::F32, &ne);
+        let k = Tensor::new(Type::F32, &ne);
+        let v = Tensor::new(Type::F32, &ne);
+        let w = Tensor::new(Type::F32, &ne);
+        let q = Tensor::new(Type::F32, &ne);
+        let result = rwwk_wkv6(&x, &k, &v, &w, &q, 4, 8, 0);
+        assert_eq!(result.op, Op::RWKWWKV6);
+        assert_eq!(result.op_params[0], 4); // d_rank
+        assert_eq!(result.op_params[1], 8); // d_embd
+    }
+
+    #[test]
+    fn test_rwwk_wkv7_op() {
+        let ne = [10, 8, 1, 1];
+        let x = Tensor::new(Type::F32, &ne);
+        let k = Tensor::new(Type::F32, &ne);
+        let v = Tensor::new(Type::F32, &ne);
+        let w = Tensor::new(Type::F32, &ne);
+        let q = Tensor::new(Type::F32, &ne);
+        let inp_ff = Tensor::new(Type::F32, &ne);
+        let result = rwwk_wkv7(&x, &k, &v, &w, &q, &inp_ff, 4, 8, 0, 1000.0);
+        assert_eq!(result.op, Op::RWKWWKV7);
+        assert_eq!(result.op_params[0], 4); // d_rank
+        assert_eq!(result.op_params[1], 8); // d_embd
+        assert_eq!(result.op_params[2], 0); // time_shift
+    }
+
+    #[test]
+    fn test_gated_linear_attn_op() {
+        let ne = [10, 8, 1, 1];
+        let q = Tensor::new(Type::F32, &ne);
+        let k = Tensor::new(Type::F32, &ne);
+        let v = Tensor::new(Type::F32, &ne);
+        let result = gated_linear_attn(&q, &k, &v, 4, 8);
+        assert_eq!(result.op, Op::GatedLinearAttn);
+        assert_eq!(result.op_params[0], 4); // d_rank
+        assert_eq!(result.op_params[1], 8); // d_embd
+    }
+
+    #[test]
+    fn test_gated_delta_net_op() {
+        let ne = [10, 8, 1, 1];
+        let x = Tensor::new(Type::F32, &ne);
+        let k = Tensor::new(Type::F32, &ne);
+        let v = Tensor::new(Type::F32, &ne);
+        let delta = Tensor::new(Type::F32, &ne);
+        let a = Tensor::new(Type::F32, &[4, 1, 1, 1]);
+        let b = Tensor::new(Type::F32, &[10, 2, 1, 1]);
+        let c = Tensor::new(Type::F32, &[10, 2, 1, 1]);
+        let result = gated_delta_net(&x, &k, &v, &delta, &a, &b, &c, 4, 8, 10.0);
+        assert_eq!(result.op, Op::GatedDeltaNet);
+        assert_eq!(result.op_params[0], 4); // d_rank
+        assert_eq!(result.op_params[1], 8); // d_embd
+    }
+
+    #[test]
+    fn test_get_rel_pos_op() {
+        let result = get_rel_pos(14, 29, 4);
+        assert_eq!(result.op, Op::GetRelPos);
+        assert_eq!(result.ne[0], 29 * 4);
+        assert_eq!(result.ne[1], 14);
+    }
+
+    #[test]
+    fn test_add_rel_pos_op() {
+        let tensor = Tensor::new(Type::F32, &[8, 8, 1, 1]);
+        let pos = Tensor::new(Type::F32, &[8, 8, 1, 1]);
+        let result = add_rel_pos(&tensor, &pos);
+        assert_eq!(result.op, Op::AddRelPos);
+        assert_eq!(result.ne, tensor.ne);
+    }
+
+    #[test]
+    fn test_win_part_op() {
+        let tensor = Tensor::new(Type::F32, &[14, 14, 3, 1]);
+        let result = win_part(&tensor, 7, 0, 2);
+        assert_eq!(result.op, Op::WinPart);
+        assert_eq!(result.op_params[0], 7); // win_size
+        assert_eq!(result.op_params[1], 0); // shift_size
+        assert_eq!(result.op_params[2], 2); // n_chunks
+    }
+
+    #[test]
+    fn test_win_unpart_op() {
+        let tensor = Tensor::new(Type::F32, &[7, 7, 3, 2]);
+        let result = win_unpart(&tensor, 7, 0, 2);
+        assert_eq!(result.op, Op::WinUnpart);
+        assert_eq!(result.op_params[0], 7); // win_size
+        assert_eq!(result.op_params[1], 0); // shift_size
+        assert_eq!(result.op_params[2], 2); // n_chunks
+    }
+
+    #[test]
+    fn test_tri_op() {
+        let tensor = Tensor::new(Type::F32, &[4, 4, 1, 1]);
+        let result = tri(&tensor, 0); // UpperDiag
+        assert_eq!(result.op, Op::Tri);
+        assert_eq!(result.op_params[0], 0);
+    }
+
+    #[test]
+    fn test_solve_tri_op() {
+        let a = Tensor::new(Type::F32, &[4, 4, 1, 1]);
+        let b = Tensor::new(Type::F32, &[4, 1, 1, 1]);
+        let result = solve_tri(&a, &b, 0);
+        assert_eq!(result.op, Op::SolveTri);
+        assert_eq!(result.op_params[0], 0); // trans
+    }
+
+    #[test]
+    fn test_new_op_names() {
+        // Test that all new operations have valid names
+        let ops = [
+            Op::FWHT,
+            Op::SSMConv,
+            Op::SSMScan,
+            Op::RWKWWKV6,
+            Op::RWKWWKV7,
+            Op::GatedLinearAttn,
+            Op::GatedDeltaNet,
+        ];
+        for op in ops {
+            let name = op.name();
+            assert!(!name.is_empty(), "Operation {:?} has empty name", op);
+        }
+    }
+
+    #[test]
+    fn test_new_op_symbols() {
+        // Test that all new operations have valid symbols
+        let ops = [
+            Op::FWHT,
+            Op::SSMConv,
+            Op::SSMScan,
+            Op::RWKWWKV6,
+            Op::RWKWWKV7,
+            Op::GatedLinearAttn,
+            Op::GatedDeltaNet,
+        ];
+        for op in ops {
+            let symbol = op.symbol();
+            assert!(!symbol.is_empty(), "Operation {:?} has empty symbol", op);
+        }
     }
 }

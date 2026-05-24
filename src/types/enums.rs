@@ -494,6 +494,8 @@ pub enum Op {
     MulAdd,
     /// SinCos
     SinCos,
+    /// Fast Walsh-Hadamard Transform
+    FWHT,
 }
 
 impl Op {
@@ -601,6 +603,7 @@ impl Op {
             Op::GLU => "glu",
             Op::MulAdd => "mul_add",
             Op::SinCos => "sincos",
+            Op::FWHT => "fwht",
         }
     }
 
@@ -708,6 +711,7 @@ impl Op {
             Op::GLU => "glu",
             Op::MulAdd => "mul_add",
             Op::SinCos => "sincos",
+            Op::FWHT => "fwht",
         }
     }
 }
