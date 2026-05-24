@@ -31,6 +31,7 @@ mod allocator;
 mod backend;
 mod compute;
 mod context;
+pub mod custom_ops;
 pub mod gguf;
 mod graph;
 pub mod ops;

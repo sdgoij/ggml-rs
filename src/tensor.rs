@@ -60,6 +60,13 @@ pub struct Tensor {
 
     /// Whether this tensor's data is allocated internally
     pub persistent: bool,
+
+    /// Custom operation function pointer (for Op::Custom, Op::MapCustom1/2/3)
+    /// When non-null, points to a custom_ops::CustomOp
+    pub custom_op: *mut std::ffi::c_void,
+
+    /// Custom operation parameters (aligned to i32)
+    pub custom_params: [i32; MAX_OP_PARAMS],
 }
 
 /// Maximum length for tensor names
@@ -113,6 +120,8 @@ impl Tensor {
             grad: std::ptr::null_mut(),
             prev: std::ptr::null_mut(),
             persistent: false,
+            custom_op: std::ptr::null_mut(),
+            custom_params: [0; MAX_OP_PARAMS],
         }
     }
 
@@ -405,6 +414,38 @@ impl Tensor {
         let len = name_bytes.len().min(GGML_MAX_NAME - 1);
         self.name[..len].copy_from_slice(&name_bytes[..len]);
     }
+
+    // ========================================================================
+    // Custom operation methods
+    // ========================================================================
+
+    /// Check if this tensor has a custom operation
+    pub fn has_custom_op(&self) -> bool {
+        !self.custom_op.is_null()
+    }
+
+    /// Set the custom operation function pointer.
+    ///
+    /// The `op_ptr` should point to a `custom_ops::CustomOp` or one of its wrappers.
+    /// This is used for `Op::Custom`, `Op::MapCustom1`, `Op::MapCustom2`, and `Op::MapCustom3`.
+    pub fn set_custom_op(&mut self, op_ptr: *mut std::ffi::c_void) {
+        self.custom_op = op_ptr;
+    }
+
+    /// Get the custom operation function pointer
+    pub fn get_custom_op(&self) -> *mut std::ffi::c_void {
+        self.custom_op
+    }
+
+    /// Set custom operation parameters
+    pub fn set_custom_params(&mut self, params: [i32; MAX_OP_PARAMS]) {
+        self.custom_params = params;
+    }
+
+    /// Get custom operation parameters
+    pub fn get_custom_params(&self) -> &[i32; MAX_OP_PARAMS] {
+        &self.custom_params
+    }
 }
 
 impl Clone for Tensor {
@@ -426,6 +467,8 @@ impl Clone for Tensor {
             grad: self.grad,
             prev: self.prev,
             persistent: self.persistent,
+            custom_op: self.custom_op,
+            custom_params: self.custom_params.clone(),
         }
     }
 }

@@ -2,7 +2,10 @@
 //!
 //! This module contains the actual computation logic for tensor operations
 //! like duplication, copying, permutation, and reshaping.
+//!
+//! Includes custom operation support for user-defined tensor transformations.
 
+use crate::custom_ops::CustomOp;
 use crate::types::Type;
 
 /// Duplicate a tensor (copy data)
@@ -1007,7 +1010,21 @@ pub fn im2col_3d(tensor: &mut crate::Tensor, src: &crate::Tensor) {
 }
 
 /// Custom map operation (1 source)
+///
+/// If the tensor has a registered custom operation (via `custom_op` field),
+/// it will be called. Otherwise, performs a default copy from src to tensor.
 pub fn map_custom(tensor: &mut crate::Tensor, src: &crate::Tensor, _op: i32) {
+    // Check if tensor has a custom operation registered
+    if tensor.has_custom_op() {
+        // Cast the custom_op pointer to CustomOp and execute it
+        let custom_op = unsafe { &mut *(tensor.custom_op as *mut CustomOp) };
+        unsafe {
+            custom_op.execute(tensor.data, src.data, std::ptr::null(), std::ptr::null());
+        }
+        return;
+    }
+
+    // Default behavior: copy from src to tensor
     let src_data =
         unsafe { std::slice::from_raw_parts(src.data as *const f32, src.nelements() as usize) };
     let data = unsafe {
@@ -1018,7 +1035,20 @@ pub fn map_custom(tensor: &mut crate::Tensor, src: &crate::Tensor, _op: i32) {
 }
 
 /// Custom map operation (2 sources)
+///
+/// If the tensor has a registered custom operation (via `custom_op` field),
+/// it will be called with both source tensors. Otherwise, performs element-wise addition.
 pub fn map_custom2(tensor: &mut crate::Tensor, src0: &crate::Tensor, src1: &crate::Tensor) {
+    // Check if tensor has a custom operation registered
+    if tensor.has_custom_op() {
+        let custom_op = unsafe { &mut *(tensor.custom_op as *mut CustomOp) };
+        unsafe {
+            custom_op.execute(tensor.data, src0.data, src1.data, std::ptr::null());
+        }
+        return;
+    }
+
+    // Default behavior: element-wise addition
     let src0_data =
         unsafe { std::slice::from_raw_parts(src0.data as *const f32, src0.nelements() as usize) };
     let src1_data =
@@ -1035,12 +1065,25 @@ pub fn map_custom2(tensor: &mut crate::Tensor, src0: &crate::Tensor, src1: &crat
 }
 
 /// Custom map operation (3 sources)
+///
+/// If the tensor has a registered custom operation (via `custom_op` field),
+/// it will be called with all three source tensors. Otherwise, performs element-wise addition.
 pub fn map_custom3(
     tensor: &mut crate::Tensor,
     src0: &crate::Tensor,
     src1: &crate::Tensor,
     src2: &crate::Tensor,
 ) {
+    // Check if tensor has a custom operation registered
+    if tensor.has_custom_op() {
+        let custom_op = unsafe { &mut *(tensor.custom_op as *mut CustomOp) };
+        unsafe {
+            custom_op.execute(tensor.data, src0.data, src1.data, src2.data);
+        }
+        return;
+    }
+
+    // Default behavior: element-wise addition
     let src0_data =
         unsafe { std::slice::from_raw_parts(src0.data as *const f32, src0.nelements() as usize) };
     let src1_data =

@@ -2005,7 +2005,21 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
             unsafe {
-                cpu::tensor_ops::map_custom(&mut *t_ptr, src, 0);
+                // Check if tensor has a custom function pointer registered
+                if (*t_ptr).has_custom_op() {
+                    let custom_op = (*t_ptr).get_custom_op();
+                    if !custom_op.is_null() {
+                        // Cast to CustomOp and execute directly
+                        let custom = &mut *(custom_op as *mut crate::custom_ops::CustomOp);
+                        custom.execute((*t_ptr).data, src.data, std::ptr::null(), std::ptr::null());
+                    } else {
+                        // Fall back to default map_custom behavior
+                        cpu::tensor_ops::map_custom(&mut *t_ptr, src, 0);
+                    }
+                } else {
+                    // No custom op, fall back to default behavior
+                    cpu::tensor_ops::map_custom(&mut *t_ptr, src, 0);
+                }
             }
         }
 

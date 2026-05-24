@@ -119,9 +119,9 @@ Port Remaining ggml C++ Code to Rust
 - [x] **GLU backward** — gradients for reglu, geglu, swiglu (*`execute_glu_back` in `glu_ops.rs`)*
 
 #### 4.4 Custom Operations
-- [x] **`map_custom1/2/3` infrastructure** — allow user-defined operations (*`map_custom`, `map_custom2`, `map_custom3` in `tensor_ops.rs`)*
-- [ ] **`custom` operation** — custom kernel registration
-- [ ] **Custom op execution** — dispatch mechanism for custom ops
+- [x] **`map_custom1/2/3` infrastructure** — allow user-defined operations (*`map_custom`, `map_custom2`, `map_custom3` in `tensor_ops.rs`*)
+- [x] **`custom` operation** — custom kernel registration (*`CustomOp`, `CustomOp1Wrapper`, `CustomOp2Wrapper`, `CustomOp3Wrapper` in `custom_ops/mod.rs`*)
+- [x] **Custom op execution** — dispatch mechanism for custom ops (*`execute_node_op` in `graph.rs` checks `has_custom_op()` and calls the registered function*)
 
 ### Phase 5: Quantization Completeness
 
