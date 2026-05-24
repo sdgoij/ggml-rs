@@ -17,7 +17,7 @@ Port Remaining ggml C++ Code to Rust
 | Reduction ops (forward) | 5 | 5 | 100% |
 | Reduction ops (backward) | 4 | 4 | 100% |
 | Normalization ops | 7 | 7 | 100% |
-| Conv ops | 8 | 10 | 80% |
+| Conv ops | 10 | 10 | 100% |
 | Flash attention | 2 | 3 | 67% |
 | GLU ops | 2 | 2 | 100% |
 | Custom ops infra | 1 | 3 | 33% |
@@ -105,8 +105,8 @@ Port Remaining ggml C++ Code to Rust
 - [x] **im2col backward** — `im2col_back` and `im2col_3d_back` (*`im2col_back`, `im2col_back_with_stride` in `tensor_ops.rs`)*
 - [x] **conv transpose** — `conv_transpose_1d/2d` (*`conv_transpose_1d`, `conv_transpose_2d` in `ops.rs`)*
 - [x] **3D conv** — complete 3D convolution implementations (*`conv_3d` in `ops.rs`)*
-- [ ] **Depthwise conv gradients** — backward pass for depthwise 1D/2d conv
-- [ ] **conv transpose gradients** — backward for `conv_transpose_1d/2d`
+- [x] **Depthwise conv gradients** — backward pass for depthwise 1D/2d conv (*`execute_depthwise_conv_backward_input/output_1d/2d_f32`, `execute_depthwise_conv_backward_kernel/output_1d/2d_f32` in `conv.rs`)*
+- [x] **conv transpose gradients** — backward for `conv_transpose_1d/2d` (*`execute_conv_transpose_backward_input/kernel_1d/2d_f32` in `conv.rs`)*
 
 #### 4.2 Flash Attention
 - [x] **Flash attention forward** — optimized forward with block-sparse support (*`execute_flash_attn` in `flash_attn.rs`)*

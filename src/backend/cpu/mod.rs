@@ -146,6 +146,62 @@ pub fn execute_conv_transpose(
     conv::execute_conv_transpose(dst, kernel, src, stride, conv_type, ith, nth);
 }
 
+/// Execute conv transpose backward (input gradient)
+pub fn execute_conv_transpose_backward_input(
+    dst: &mut crate::Tensor,
+    src: &crate::Tensor,
+    kernel: &crate::Tensor,
+    stride: i32,
+    conv_type: crate::backend::cpu::conv::ConvTransposeType,
+    ith: usize,
+    nth: usize,
+) {
+    conv::execute_conv_transpose_backward_input(dst, src, kernel, stride, conv_type, ith, nth);
+}
+
+/// Execute conv transpose backward (kernel gradient)
+pub fn execute_conv_transpose_backward_kernel(
+    dst: &mut crate::Tensor,
+    src: &crate::Tensor,
+    src_grad: &crate::Tensor,
+    kernel: &crate::Tensor,
+    stride: i32,
+    conv_type: crate::backend::cpu::conv::ConvTransposeType,
+    ith: usize,
+    nth: usize,
+) {
+    conv::execute_conv_transpose_backward_kernel(
+        dst, src, src_grad, kernel, stride, conv_type, ith, nth,
+    );
+}
+
+/// Execute depthwise conv backward (input gradient)
+pub fn execute_depthwise_conv_backward_input(
+    dst: &mut crate::Tensor,
+    src: &crate::Tensor,
+    kernel: &crate::Tensor,
+    params: &crate::backend::cpu::conv::Conv2DParams,
+    dim: usize,
+    ith: usize,
+    nth: usize,
+) {
+    conv::execute_depthwise_conv_backward_input(dst, src, kernel, params, dim, ith, nth);
+}
+
+/// Execute depthwise conv backward (kernel gradient)
+pub fn execute_depthwise_conv_backward_kernel(
+    dst: &mut crate::Tensor,
+    src: &crate::Tensor,
+    src_grad: &crate::Tensor,
+    kernel: &crate::Tensor,
+    params: &crate::backend::cpu::conv::Conv2DParams,
+    dim: usize,
+    ith: usize,
+    nth: usize,
+) {
+    conv::execute_depthwise_conv_backward_kernel(dst, src, src_grad, kernel, params, dim, ith, nth);
+}
+
 /// Execute a unary operation on a tensor
 pub fn execute_unary(dst: &mut crate::Tensor, op: crate::types::UnaryOp) {
     unary_ops::execute_unary(dst, op);

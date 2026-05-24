@@ -414,6 +414,14 @@ pub enum Op {
     Conv2DDW,
     /// Transpose 2D convolution
     ConvTranspose2D,
+    /// Conv transpose backward (input gradient)
+    ConvTransposeBackwardInput,
+    /// Conv transpose backward (kernel gradient)
+    ConvTransposeBackwardKernel,
+    /// Depthwise conv backward (input gradient)
+    DepthwiseConvBackwardInput,
+    /// Depthwise conv backward (kernel gradient)
+    DepthwiseConvBackwardKernel,
     /// 1D pooling
     Pool1D,
     /// 2D pooling
@@ -563,6 +571,10 @@ impl Op {
             Op::Conv3D => "conv_3d",
             Op::Conv2DDW => "conv_2d_dw",
             Op::ConvTranspose2D => "conv_transpose_2d",
+            Op::ConvTransposeBackwardInput => "conv_transpose_backward_input",
+            Op::ConvTransposeBackwardKernel => "conv_transpose_backward_kernel",
+            Op::DepthwiseConvBackwardInput => "depthwise_conv_backward_input",
+            Op::DepthwiseConvBackwardKernel => "depthwise_conv_backward_kernel",
             Op::Pool1D => "pool_1d",
             Op::Pool2D => "pool_2d",
             Op::Pool2DBack => "pool_2d_back",
@@ -671,6 +683,10 @@ impl Op {
             Op::Conv3D => "conv3d",
             Op::Conv2DDW => "conv2d_dw",
             Op::ConvTranspose2D => "convT2d",
+            Op::ConvTransposeBackwardInput => "convT_b_i",
+            Op::ConvTransposeBackwardKernel => "convT_b_k",
+            Op::DepthwiseConvBackwardInput => "dw_b_i",
+            Op::DepthwiseConvBackwardKernel => "dw_b_k",
             Op::Pool1D => "pool_1d",
             Op::Pool2D => "pool2d",
             Op::Pool2DBack => "pool2d_b",
