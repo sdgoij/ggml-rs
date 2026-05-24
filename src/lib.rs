@@ -40,6 +40,9 @@ pub mod types;
 
 #[allow(ambiguous_glob_reexports)]
 pub use backend::*;
+
+// Re-export async backend types
+pub use backend::cpu::{AsyncError, BackendAsync, BackendEvent};
 #[allow(ambiguous_glob_reexports)]
 pub use compute::*;
 pub use context::*;

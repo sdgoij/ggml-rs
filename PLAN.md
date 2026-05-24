@@ -47,7 +47,7 @@ Port Remaining ggml C++ Code to Rust
 - [x] **Buffer allocation** — implement memory buffers with proper alignment and zeroing *(`backend_buffer_alloc` exists as stub)*
 - [x] **Tensor copy** (`ggml_backend_tensor_set/get`) — implement data transfer between backends *(`tensor_copy` stub in `backend.rs`, `set_tensor`/`copy_tensor` in `tensor_ops.rs`)*
 - [x] **Backend registry** — implement device enumeration and selection *(`BackendRegistry` with `register`, `by_name`, `best`)*
-- [ ] **Async support** — add async tensor set/get methods
+- [x] **Async support** — add async tensor set/get methods *(`BackendEvent`, `BackendAsync` trait, `tensor_set_async`, `tensor_get_async`, `synchronize` in `backend/cpu/async.rs`)*
 
 ### Phase 2: Backend Allocator & Scheduler
 

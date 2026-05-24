@@ -4,6 +4,7 @@
 //! It mirrors the functionality found in `ggml/src/ggml-cpu/ops.cpp`.
 
 pub mod activation;
+pub mod r#async;
 pub mod binary_ops;
 pub mod conv;
 pub mod flash_attn;
@@ -16,6 +17,11 @@ pub mod rope;
 pub mod simd;
 pub mod tensor_ops;
 pub mod unary_ops;
+
+// Re-export async types for convenience
+pub use r#async::AsyncError;
+pub use r#async::BackendAsync;
+pub use r#async::BackendEvent;
 
 // ============================================================================
 // Public API for new operations

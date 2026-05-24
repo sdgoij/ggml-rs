@@ -503,20 +503,39 @@ pub fn backend_device_by_name(_name: &str) -> Option<Backend> {
 }
 
 /// Backend device get props
-pub fn backend_device_get_props(_device: &Backend) -> DeviceProps {
-    DeviceProps {
-        name: "CPU".to_string(),
-        description: "CPU device".to_string(),
-        memory_free: usize::MAX,
-        memory_total: usize::MAX,
-        type_: DeviceType::Cpu,
-        device_id: "0".to_string(),
-        caps: DeviceCaps {
-            async_capable: false,
-            host_buffer: false,
-            buffer_from_host_ptr: false,
-            events: false,
-        },
+pub fn backend_device_get_props(device: &Backend) -> DeviceProps {
+    if device.is_cpu() {
+        // CPU backend supports async operations (they're synchronous by default)
+        DeviceProps {
+            name: "CPU".to_string(),
+            description: "CPU device".to_string(),
+            memory_free: usize::MAX,
+            memory_total: usize::MAX,
+            type_: DeviceType::Cpu,
+            device_id: "0".to_string(),
+            caps: DeviceCaps {
+                async_capable: true,
+                host_buffer: true,
+                buffer_from_host_ptr: true,
+                events: true,
+            },
+        }
+    } else {
+        // For non-CPU backends, use provided values or defaults
+        DeviceProps {
+            name: device.name.clone(),
+            description: format!("{} device", device.name),
+            memory_free: 0,
+            memory_total: 0,
+            type_: DeviceType::Gpu,
+            device_id: "0".to_string(),
+            caps: DeviceCaps {
+                async_capable: false,
+                host_buffer: false,
+                buffer_from_host_ptr: false,
+                events: false,
+            },
+        }
     }
 }
 
