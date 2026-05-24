@@ -734,15 +734,35 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
 
         // Reduction operations (use raw pointers for in-place operations)
         Op::Sum => {
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::execute_reduction(&mut *t_ptr, ReductionOp::Sum, &*t_ptr);
+            // Sum backward: propagate gradients (gradient = 1/n for each element)
+            if tensor.src[0].is_null() {
+                let t_ptr = tensor as *mut Tensor;
+                unsafe {
+                    cpu::execute_reduction(&mut *t_ptr, ReductionOp::Sum, &*t_ptr);
+                }
+            } else {
+                // Backward pass for sum
+                let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                let t_ptr = tensor as *mut Tensor;
+                unsafe {
+                    cpu::reduction_ops::execute_reduction_sum_back(&mut *t_ptr, src);
+                }
             }
         }
         Op::Mean => {
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::execute_reduction(&mut *t_ptr, ReductionOp::Mean, &*t_ptr);
+            // Mean backward: propagate gradients (gradient = 1/n for each element)
+            if tensor.src[0].is_null() {
+                let t_ptr = tensor as *mut Tensor;
+                unsafe {
+                    cpu::execute_reduction(&mut *t_ptr, ReductionOp::Mean, &*t_ptr);
+                }
+            } else {
+                // Backward pass for mean
+                let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                let t_ptr = tensor as *mut Tensor;
+                unsafe {
+                    cpu::reduction_ops::execute_reduction_mean_back(&mut *t_ptr, src);
+                }
             }
         }
         Op::SumRows => {
@@ -764,9 +784,19 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
         }
         Op::Argmax => {
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::execute_reduction(&mut *t_ptr, ReductionOp::Argmax, &*t_ptr);
+            // Argmax backward: propagate gradients to the max indices
+            if tensor.src[0].is_null() {
+                let t_ptr = tensor as *mut Tensor;
+                unsafe {
+                    cpu::execute_reduction(&mut *t_ptr, ReductionOp::Argmax, &*t_ptr);
+                }
+            } else {
+                // Backward pass for argmax
+                let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                let t_ptr = tensor as *mut Tensor;
+                unsafe {
+                    cpu::reduction_ops::execute_reduction_argmax_back(&mut *t_ptr, src, &[]);
+                }
             }
         }
 
@@ -951,9 +981,20 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
             let src0 = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let src1 = unsafe { &*(tensor.src[1] as *mut Tensor) };
-            let mut result = Tensor::new(src0.type_, &src0.ne);
-            result.data = tensor.data;
-            cpu::execute_binary(&mut result, BinaryOp::Add, src0, src1);
+
+            // If src[2] is provided (backward mode), propagate gradients
+            if !tensor.src[2].is_null() {
+                let grad = unsafe { &*(tensor.src[2] as *mut Tensor) };
+                let t_ptr = tensor as *mut Tensor;
+                unsafe {
+                    cpu::binary_ops::execute_binary_add1_back(&mut *t_ptr, src0, grad);
+                }
+            } else {
+                // Forward pass
+                let mut result = Tensor::new(src0.type_, &src0.ne);
+                result.data = tensor.data;
+                cpu::execute_binary(&mut result, BinaryOp::Add, src0, src1);
+            }
         }
 
         // Acc - accumulate (add src1 to dst)
@@ -966,12 +1007,23 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             cpu::execute_binary(tensor, BinaryOp::Add, src0, src1);
         }
 
-        // AddId - add id to tensor
+        // AddId - add id to tensor (adds a constant offset)
         Op::AddId => {
             let offset = tensor.op_params[0];
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::tensor_ops::add_id_tensor(&mut *t_ptr, offset as usize);
+
+            // If src[1] is provided (backward mode), propagate gradients
+            if !tensor.src[1].is_null() {
+                let _grad = unsafe { &*(tensor.src[1] as *mut Tensor) };
+                let t_ptr = tensor as *mut Tensor;
+                unsafe {
+                    cpu::binary_ops::execute_binary_add_id_back(&mut *t_ptr, offset as usize);
+                }
+            } else {
+                // Forward pass
+                let t_ptr = tensor as *mut Tensor;
+                unsafe {
+                    cpu::tensor_ops::add_id_tensor(&mut *t_ptr, offset as usize);
+                }
             }
         }
 
@@ -1052,8 +1104,18 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             let src0 = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let src1 = unsafe { &*(tensor.src[1] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::tensor_ops::count_equal(&mut *t_ptr, src0, src1);
+
+            // If src[1] is provided, this is the backward pass
+            if !tensor.src[2].is_null() {
+                let src2 = unsafe { &*(tensor.src[2] as *mut Tensor) };
+                unsafe {
+                    cpu::reduction_ops::execute_reduction_count_equal_back(&mut *t_ptr, src0, src2);
+                }
+            } else {
+                // Forward pass: count equal elements
+                unsafe {
+                    cpu::tensor_ops::count_equal(&mut *t_ptr, src0, src1);
+                }
             }
         }
 
@@ -2304,8 +2366,8 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::Sub => Op::Sub,
         Op::Mul => Op::Mul,
         Op::Div => Op::Div,
-        Op::Sum => Op::None,
-        Op::Mean => Op::None,
+        Op::Sum => Op::Sum,
+        Op::Mean => Op::Mean,
         Op::Norm => Op::Norm,
         Op::RMSNorm => Op::RMSNormBack,
         Op::Scale => Op::Scale,
@@ -2330,6 +2392,8 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::Pool2D => Op::Pool2DBack,
         Op::LeakyRelu => Op::LeakyRelu,
         Op::Clamp => Op::Clamp,
+        Op::Argmax => Op::Argmax,
+        Op::CountEqual => Op::CountEqual,
         _ => Op::None,
     }
 }

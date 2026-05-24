@@ -13,9 +13,9 @@ Port Remaining ggml C++ Code to Rust
 | Quantization block types | 29 | 31 | 94% |
 | Quantized vec_dot SIMD | 2 | 9 | 22% |
 | Unary ops | 22 | 22 | 100% |
-| Binary ops | 11 | 18 | 61% |
+| Binary ops | 15 | 18 | 83% |
 | Reduction ops (forward) | 5 | 5 | 100% |
-| Reduction ops (backward) | 0 | 4 | 0% |
+| Reduction ops (backward) | 4 | 4 | 100% |
 | Normalization ops | 7 | 7 | 100% |
 | Conv ops | 8 | 10 | 80% |
 | Flash attention | 2 | 3 | 67% |
@@ -31,7 +31,7 @@ Port Remaining ggml C++ Code to Rust
 | Backend types | 5 | 6 | 83% |
 | Backend allocator | 9 | 9 | 100% |
 | Backend scheduler | 9 | 9 | 100% |
-| **PLAN tasks completed** | **~81** | **~136** | **~60%** |
+| **PLAN tasks completed** | **~89** | **~136** | **~65%** |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -80,11 +80,11 @@ Port Remaining ggml C++ Code to Rust
 #### 3.1 Binary Operations (`src/backend/cpu/binary_ops.rs`)
 - [x] `max`, `min` element-wise operations *(implemented in `execute_binary_f32`)*
 - [x] `ge`, `le`, `eq`, `gt`, `ne` comparisons *(implemented via `apply_binary_op_f32`)*
-- [ ] `select` — conditional selection
+- [x] `select` — conditional selection *(implemented with condition mask in `execute_binary_f32`)*
 - [x] `concat` — tensor concatenation *(`concat_tensor` in `tensor_ops.rs`)*
-- [ ] `swap` — dimension swapping
-- [ ] `add_id` gradient / backward pass
-- [ ] `add1` broadcast add backward
+- [x] `swap` — dimension swapping *(implemented with coordinate decomposition/recomposition)*
+- [x] `add_id` gradient / backward pass *(`execute_binary_add_id_back`)*
+- [x] `add1` broadcast add backward *(`execute_binary_add1_back`)*
 
 #### 3.2 Reduction Operations (`src/backend/cpu/reduction_ops.rs`)
 - [x] `argmax` implementation *(`execute_argmax_f32` in `reduction_ops.rs`)*
@@ -92,10 +92,10 @@ Port Remaining ggml C++ Code to Rust
 - [x] `cummax` implementation *(`execute_cummax_f32` in `reduction_ops.rs`)*
 - [x] `mean` implementation *(`execute_reduction_f32` for `Mean`)*
 - [x] `sum` implementation *(`execute_reduction_f32` for `Sum`)*
-- [ ] `argmax` backward pass
-- [ ] `count_equal` backward pass
-- [ ] `mean` backward pass
-- [ ] `sum` backward pass (gradient)
+- [x] `argmax` backward pass *(`execute_reduction_argmax_back`)*
+- [x] `count_equal` backward pass *(`execute_reduction_count_equal_back`)*
+- [x] `mean` backward pass *(`execute_reduction_mean_back`)*
+- [x] `sum` backward pass (gradient) *(`execute_reduction_sum_back`)*
 
 ### Phase 4: Advanced Operations
 

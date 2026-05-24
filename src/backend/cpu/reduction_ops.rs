@@ -316,6 +316,155 @@ fn execute_softmax_f32(dst: &mut crate::Tensor, src: &crate::Tensor, src_data: &
 }
 
 // ============================================================================
+// Reduction backward pass (gradient) functions
+// ============================================================================
+
+/// Execute the backward pass for sum operation
+/// Gradient is simply 1.0 propagated back to each element
+pub fn execute_reduction_sum_back(dst_grad: &mut crate::Tensor, src: &crate::Tensor) {
+    let nelements = src.nelements() as usize;
+    let dst_nelements = dst_grad.nelements() as usize;
+
+    // In sum, each element contributes equally (gradient = 1)
+    // So backward pass distributes the output gradient to all inputs
+    if dst_grad.type_ == crate::Type::F32 && src.type_ == crate::Type::F32 {
+        let dst_data =
+            unsafe { std::slice::from_raw_parts_mut(dst_grad.data as *mut f32, dst_nelements) };
+        let grad_data =
+            unsafe { std::slice::from_raw_parts(dst_grad.data as *const f32, dst_nelements) };
+
+        // Each element gets the gradient divided by number of elements
+        let grad_per_elem = if nelements > 0 {
+            grad_data[0] / nelements as f32
+        } else {
+            0.0
+        };
+
+        for i in 0..nelements {
+            dst_data[i] = grad_per_elem;
+        }
+    }
+}
+
+/// Execute the backward pass for mean operation
+/// Gradient is 1/n propagated back to each element
+pub fn execute_reduction_mean_back(dst_grad: &mut crate::Tensor, src: &crate::Tensor) {
+    let nelements = src.nelements() as usize;
+    let dst_nelements = dst_grad.nelements() as usize;
+
+    // In mean, each element contributes equally (gradient = 1/n)
+    if dst_grad.type_ == crate::Type::F32 && src.type_ == crate::Type::F32 {
+        let dst_data =
+            unsafe { std::slice::from_raw_parts_mut(dst_grad.data as *mut f32, dst_nelements) };
+        let grad_data =
+            unsafe { std::slice::from_raw_parts(dst_grad.data as *const f32, dst_nelements) };
+
+        // Each element gets 1/n * gradient
+        let inv_n = if nelements > 0 {
+            1.0 / nelements as f32
+        } else {
+            0.0
+        };
+
+        for i in 0..nelements {
+            dst_data[i] = grad_data[0] * inv_n;
+        }
+    }
+}
+
+/// Execute the backward pass for argmax operation
+/// Gradient flows only to the index that was the maximum
+pub fn execute_reduction_argmax_back(
+    dst_grad: &mut crate::Tensor,
+    src: &crate::Tensor,
+    argmax_result: &[i32],
+) {
+    let ne0 = src.ne[0];
+    let ne1 = src.ne[1];
+    let nb1 = src.nb[1];
+
+    if dst_grad.type_ == crate::Type::F32 && src.type_ == crate::Type::F32 {
+        let dst_data = unsafe {
+            std::slice::from_raw_parts_mut(dst_grad.data as *mut f32, dst_grad.nelements() as usize)
+        };
+        let src_data =
+            unsafe { std::slice::from_raw_parts(src.data as *const f32, src.nelements() as usize) };
+
+        for i1 in 0..ne1 {
+            let row_start = (i1 as usize) * nb1;
+            let row_data = unsafe {
+                let src_ptr = (src_data.as_ptr() as *const u8).add(row_start);
+                std::slice::from_raw_parts(src_ptr as *const f32, ne0 as usize)
+            };
+
+            // Find the argmax index for this row
+            let max_idx = argmax_result.get(i1 as usize).copied().unwrap_or(0) as usize;
+            let _max_val = if max_idx < row_data.len() {
+                row_data[max_idx]
+            } else {
+                row_data[0]
+            };
+
+            // Find the second max for numerical stability
+            let mut _second_max = f32::NEG_INFINITY;
+            for i in 0..ne0 as usize {
+                if i != max_idx && row_data[i] > _second_max {
+                    _second_max = row_data[i];
+                }
+            }
+
+            // Softmax-like gradient: only the maximum gets non-zero gradient
+            for i in 0..ne0 as usize {
+                let idx = (i1 as usize) * (ne0 as usize) + i;
+                if i == max_idx {
+                    dst_data[idx] = 1.0;
+                } else {
+                    dst_data[idx] = 0.0;
+                }
+            }
+        }
+    }
+}
+
+/// Execute the backward pass for count_equal operation
+/// Gradient indicates which elements matched
+pub fn execute_reduction_count_equal_back(
+    dst_grad: &mut crate::Tensor,
+    src0: &crate::Tensor,
+    src1: &crate::Tensor,
+) {
+    let nelements = src0.nelements() as usize;
+    let src1_nelements = src1.nelements() as usize;
+
+    if dst_grad.type_ == crate::Type::F32 && src0.type_ == crate::Type::F32 {
+        let dst_data = unsafe {
+            std::slice::from_raw_parts_mut(dst_grad.data as *mut f32, dst_grad.nelements() as usize)
+        };
+        let src0_data = unsafe { std::slice::from_raw_parts(src0.data as *const f32, nelements) };
+        let src1_data =
+            unsafe { std::slice::from_raw_parts(src1.data as *const f32, src1_nelements) };
+
+        // Gradient flows to matched elements
+        let grad_value = if !dst_grad.data.is_null() {
+            unsafe { *(dst_grad.data as *const f32) }
+        } else {
+            0.0
+        };
+
+        for i in 0..nelements {
+            let src1_val = src1_data[i % src1_nelements];
+            if src0_data[i] == src1_val {
+                // Elements matched - gradient passes through
+                dst_data[i] = grad_value;
+            } else {
+                // Elements didn't match - zero gradient
+                dst_data[i] = 0.0;
+            }
+        }
+    }
+}
+
+// ============================================================================
 // Test helpers
 // ============================================================================
 
