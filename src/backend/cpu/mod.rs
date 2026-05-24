@@ -275,6 +275,11 @@ pub fn execute_glu(dst: &mut crate::Tensor, op: crate::types::GLUOp, src: &crate
     activation::glu_ops::execute_glu(dst, op, src);
 }
 
+/// Execute a GLU (Gated Linear Unit) backward operation
+pub fn execute_glu_back(dst: &mut crate::Tensor, op: crate::types::GLUOp, src: &crate::Tensor) {
+    activation::glu_ops::execute_glu_back(dst, op, src);
+}
+
 /// Execute cross-entropy loss
 pub fn execute_cross_entropy_loss(
     dst: &mut crate::Tensor,

@@ -498,6 +498,8 @@ pub enum Op {
     OptStepSGD,
     /// Gated linear unit
     GLU,
+    /// Gated linear unit backward
+    GLUBack,
     /// Multiply-add (c = a*b + c)
     MulAdd,
     /// SinCos
@@ -613,6 +615,7 @@ impl Op {
             Op::OptStepAdamW => "opt_step_adamw",
             Op::OptStepSGD => "opt_step_sgd",
             Op::GLU => "glu",
+            Op::GLUBack => "glu_back",
             Op::MulAdd => "mul_add",
             Op::SinCos => "sincos",
             Op::FWHT => "fwht",
@@ -725,6 +728,7 @@ impl Op {
             Op::OptStepAdamW => "adamw",
             Op::OptStepSGD => "sgd",
             Op::GLU => "glu",
+            Op::GLUBack => "glu_b",
             Op::MulAdd => "mul_add",
             Op::SinCos => "sincos",
             Op::FWHT => "fwht",

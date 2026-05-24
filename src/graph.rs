@@ -878,6 +878,16 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             cpu::execute_glu(&mut result, glu_op, src_ref);
         }
 
+        // GLU backward
+        Op::GLUBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let glu_op = crate::types::GLUOp::from_usize(tensor.op_params[0] as usize);
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            cpu::execute_glu_back(tensor, glu_op, src);
+        }
+
         // Cross-entropy loss
         Op::CrossEntropyLoss => {
             if tensor.src[0].is_null() || tensor.src[1].is_null() {
@@ -2394,6 +2404,7 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::Clamp => Op::Clamp,
         Op::Argmax => Op::Argmax,
         Op::CountEqual => Op::CountEqual,
+        Op::GLU => Op::GLUBack,
         _ => Op::None,
     }
 }

@@ -116,7 +116,7 @@ Port Remaining ggml C++ Code to Rust
 #### 4.3 GLU Operations
 - [x] **GLU variants** — full `ggml_glu_op` enum support *(enum in `enums.rs`, `reglu`/`geglu`/`swiglu` in `ops.rs`)*
 - [x] **GLU ops** — reglu, geglu, swiglu kernels (*`glu_ops` module in `activation/`)*
-- [ ] **GLU backward** — gradients for reglu, geglu, swiglu
+- [x] **GLU backward** — gradients for reglu, geglu, swiglu (*`execute_glu_back` in `glu_ops.rs`)*
 
 #### 4.4 Custom Operations
 - [x] **`map_custom1/2/3` infrastructure** — allow user-defined operations (*`map_custom`, `map_custom2`, `map_custom3` in `tensor_ops.rs`)*
