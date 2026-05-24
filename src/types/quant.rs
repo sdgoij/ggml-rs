@@ -451,6 +451,7 @@ pub const QK_K: usize = 256;
 pub const K_SCALE_SIZE: usize = 12;
 
 /// Q2_K super-block structure
+#[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct BlockQ2_K {
@@ -510,6 +511,7 @@ impl BlockQ2_K {
 }
 
 /// Q3_K quantization block (256 values)
+#[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct BlockQ3_K {
@@ -544,6 +546,7 @@ impl BlockQ3_K {
 }
 
 /// Q4_K quantization block (256 values)
+#[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct BlockQ4_K {
@@ -578,6 +581,7 @@ impl BlockQ4_K {
 }
 
 /// Q5_K quantization block (256 values)
+#[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct BlockQ5_K {
@@ -612,6 +616,7 @@ impl BlockQ5_K {
 }
 
 /// Q6_K quantization block (256 values)
+#[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct BlockQ6_K {
@@ -645,6 +650,7 @@ impl BlockQ6_K {
 }
 
 /// Q8_K quantization block (256 values)
+#[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct BlockQ8_K {
