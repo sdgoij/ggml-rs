@@ -13,6 +13,7 @@ pub mod normalization;
 pub mod optimizer;
 pub mod reduction_ops;
 pub mod rope;
+pub mod simd;
 pub mod tensor_ops;
 pub mod unary_ops;
 
