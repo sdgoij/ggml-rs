@@ -1,18 +1,9 @@
 //! Compute operations for executing computation graphs
 
-use crate::graph::{Graph, GraphPlan};
+use crate::graph::GraphPlan;
 use crate::tensor::Tensor;
 use crate::types::*;
 use crate::Status;
-
-/// Compute a graph
-///
-/// Executes the computation graph and stores results in the output tensors.
-#[allow(dead_code)]
-pub fn graph_compute(_graph: &mut Graph, _plan: &mut GraphPlan) -> Status {
-    // TODO: Implement graph computation
-    Status::Success
-}
 
 /// Compute a single tensor operation
 pub fn compute(_tensor: &Tensor, _plan: &mut GraphPlan, _op: Op) -> Status {

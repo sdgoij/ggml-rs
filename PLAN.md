@@ -34,12 +34,12 @@ Port Remaining ggml C++ Code to Rust
 ### Phase 1: Core Execution Engine (Critical Path)
 
 #### 1.1 Graph Execution (`src/graph.rs` / `src/compute.rs`)
-- [ ] **Complete `graph_compute`** — wire up `execute_node_op` to actually dispatch operations *(stub: `compute.rs` returns `Status::Success`)*
+- [x] **Complete `graph_compute`** — wire up `execute_node_op` to actually dispatch operations *(completed: `graph_compute` in `compute.rs` now calls `execute_node_op` for each node in topological order, with thread pool)*
 - [x] **Implement operation dispatch table** — map `Op` variants to CPU backend exec functions *(`execute_node_op` in `graph.rs` ~1350 lines of enum match)*
 - [x] **Implement backward graph computation** (`graph_compute_backward`) — complete gradient propagation *(exists in `graph.rs`)*
 - [x] **Topological sort** — finalize `get_topological_order` with proper dependencies *(exists in `graph.rs`)*
-- [ ] **Work buffer allocation** — implement `graph_plan` work buffer for scratch space
-- [ ] **Multi-threaded execution** — parallelize independent graph nodes using rayon *(rayon dep exists, not wired up)*
+- [x] **Work buffer allocation** — implement `graph_plan` work buffer for scratch space *(completed: aligned allocation in `GraphPlan::new`, proper `free_work`/`Drop`, `graph_plan_work_size` with 4x largest tensor + headroom)*
+- [x] **Multi-threaded execution** — parallelize independent graph nodes using rayon *(completed: `graph_compute` groups nodes into topological layers via `get_topological_layers`, executes each layer sequentially, parallelizes nodes within each layer using rayon `par_iter`)*
 
 #### 1.2 Backend Abstraction (`src/backend.rs`)
 - [x] **Backend trait** — define Rust trait mirroring `ggml_backend` C API *(structs: `Backend`, `BackendBuffer`, `BackendBufferType` exist with basic methods)*

@@ -2,8 +2,10 @@
 
 use crate::tensor::Tensor;
 use crate::types::*;
-use crate::{DEFAULT_N_THREADS, MAX_OP_PARAMS, MAX_SRC};
+use crate::{DEFAULT_N_THREADS, MAX_OP_PARAMS, MAX_SRC, MEM_ALIGN};
+use std::alloc::{alloc, dealloc, Layout};
 use std::ptr;
+use std::sync::{atomic::AtomicBool, Arc};
 
 /// Computation graph node
 #[derive(Debug)]
@@ -209,11 +211,27 @@ pub struct GraphPlan {
 impl GraphPlan {
     /// Create a new graph plan
     pub fn new(work_size: usize, work_data: Option<*mut u8>) -> Self {
+        let (w_data, w_owned) = if let Some(data) = work_data {
+            (data, false)
+        } else {
+            // Allocate aligned work buffer
+            let aligned_size = work_size.next_multiple_of(MEM_ALIGN);
+            let layout = Layout::from_size_align(aligned_size, MEM_ALIGN).unwrap();
+            let data = unsafe { alloc(layout) };
+            if !data.is_null() {
+                // Zero-initialize the buffer
+                unsafe {
+                    std::ptr::write_bytes(data, 0, aligned_size);
+                }
+            }
+            (data, true)
+        };
+
         GraphPlan {
             work_size,
-            work_data: work_data.unwrap_or(ptr::null_mut()),
+            work_data: w_data,
             n_threads: DEFAULT_N_THREADS,
-            work_owned: work_data.is_none(),
+            work_owned: w_owned,
             n_nodes: 0,
             order: [0; MAX_PLAN_NODES],
         }
@@ -222,7 +240,11 @@ impl GraphPlan {
     /// Free the work buffer if owned
     pub fn free_work(&mut self) {
         if self.work_owned && !self.work_data.is_null() {
-            // In a real implementation, we would free the buffer here
+            let aligned_size = self.work_size.next_multiple_of(MEM_ALIGN);
+            let layout = Layout::from_size_align(aligned_size, MEM_ALIGN).unwrap();
+            unsafe {
+                dealloc(self.work_data, layout);
+            }
             self.work_data = ptr::null_mut();
             self.work_owned = false;
         }
@@ -232,6 +254,24 @@ impl GraphPlan {
 impl Drop for GraphPlan {
     fn drop(&mut self) {
         self.free_work();
+    }
+}
+
+impl GraphPlan {
+    /// Get a raw pointer to the work buffer data.
+    ///
+    /// Returns `None` if the buffer was not allocated or is not owned.
+    pub fn work_data_ptr(&self) -> Option<*mut u8> {
+        if !self.work_data.is_null() {
+            Some(self.work_data)
+        } else {
+            None
+        }
+    }
+
+    /// Get the size of the work buffer.
+    pub fn work_size(&self) -> usize {
+        self.work_size
     }
 }
 
@@ -442,6 +482,7 @@ pub fn build_forward_all(graph: &mut Graph, target: *mut Tensor) -> Result<usize
 ///
 /// Executes all nodes in the graph in topological order (inputs first,
 /// outputs last). Each node's operation is computed using the CPU backend.
+/// Independent nodes (same topological layer) are parallelized using rayon.
 ///
 /// # Arguments
 /// * `graph` - The computation graph to execute
@@ -450,33 +491,92 @@ pub fn build_forward_all(graph: &mut Graph, target: *mut Tensor) -> Result<usize
 /// # Returns
 /// * `Ok(())` on success
 /// * `Err(crate::Status::Failed)` if any node fails to execute
-#[allow(dead_code)]
 pub fn graph_compute(graph: &mut Graph, n_threads: usize) -> Result<(), crate::Status> {
+    use rayon::prelude::*;
+
     let n_threads = n_threads.max(1);
 
-    // Get forward topological order (dependencies first, then dependents)
-    let order = get_topological_order(graph);
+    // Get topological layers: each layer contains nodes whose dependencies
+    // are all satisfied by earlier layers. Layers can be executed in parallel.
+    let layers = get_topological_layers(graph);
 
-    if order.is_empty() && graph.n_nodes > 0 {
-        return Ok(());
+    // Handle empty graph case
+    if layers.is_empty() {
+        if graph.n_nodes > 0 {
+            // Graph has nodes but no valid order (likely a cycle).
+            // Execute all nodes anyway to avoid hanging.
+            return execute_graph_fallback(graph, n_threads);
+        } else {
+            return Ok(());
+        }
     }
 
-    // Initialize thread pool
-    let mut pool = crate::threading::ThreadPool::new(n_threads);
+    // Execute layers sequentially (layers depend on each other),
+    // but parallelize nodes within each layer.
+    let had_error = Arc::new(AtomicBool::new(false));
+
+    // Capture graph as a usize for safe Sync capture in rayon closures.
+    // *mut T is !Sync, but usize is Sync + Send.
+    let graph_addr = graph as *const Graph as usize;
+
+    for layer in &layers {
+        // Collect valid node indices for this layer.
+        let node_indices: Vec<usize> = layer
+            .iter()
+            .copied()
+            .filter(|&node_idx| {
+                let base = graph_addr as *const Graph;
+                let node_ptr = unsafe { (*base).nodes[node_idx] };
+                node_idx < unsafe { (*base).n_nodes }
+                    && !node_ptr.is_null()
+                    && !unsafe { &*node_ptr }.tensor.is_null()
+            })
+            .collect();
+
+        let error_flag = had_error.clone();
+        let base_addr = graph_addr;
+
+        // Use rayon to parallelize execution within this layer.
+        // Each node in a layer is independent (no mutual dependencies),
+        // so we can safely execute them concurrently.
+        node_indices.par_iter().for_each(move |node_idx| {
+            if error_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+
+            let base = base_addr as *const Graph;
+            let node_ptr = unsafe { (*base).nodes[*node_idx] };
+            let tensor_ptr = unsafe { &*node_ptr }.tensor;
+
+            let tensor = unsafe { &mut *(tensor_ptr as *mut Tensor) };
+
+            // Execute the operation for this node
+            if let Err(_) = execute_node_op(tensor) {
+                error_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+
+        if had_error.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(crate::Status::Failed);
+        }
+    }
+
+    graph.modified = false;
+    Ok(())
+}
+
+/// Fallback sequential execution when graph has no valid topological order.
+fn execute_graph_fallback(graph: &mut Graph, n_threads: usize) -> Result<(), crate::Status> {
+    // Initialize thread pool for any parallel work
+    let mut pool = crate::threading::ThreadPool::new(n_threads.max(1));
     pool.spawn();
 
-    // Execute each node in topological order
-    for &node_idx in &order {
-        if node_idx >= graph.n_nodes {
-            continue;
-        }
-
+    for node_idx in 0..graph.n_nodes {
         let node_ptr = graph.nodes[node_idx];
         if node_ptr.is_null() {
             continue;
         }
 
-        // Get mutable reference to the node's tensor
         let tensor_ptr = unsafe { &mut *node_ptr }.tensor;
         if tensor_ptr.is_null() {
             continue;
@@ -484,8 +584,11 @@ pub fn graph_compute(graph: &mut Graph, n_threads: usize) -> Result<(), crate::S
 
         let tensor = unsafe { &mut *tensor_ptr };
 
-        // Execute the operation for this node
-        execute_node_op(tensor)?;
+        if let Err(_) = execute_node_op(tensor) {
+            pool.join();
+            graph.modified = false;
+            return Err(crate::Status::Failed);
+        }
     }
 
     pool.join();
@@ -494,8 +597,11 @@ pub fn graph_compute(graph: &mut Graph, n_threads: usize) -> Result<(), crate::S
 }
 
 /// Execute a single node's operation
-#[allow(dead_code)]
-fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> {
+///
+/// Dispatches the operation stored in `tensor.op` to the appropriate
+/// CPU backend execution function. Returns `Err` if required source
+/// tensors are null for operations that need them.
+pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> {
     use crate::backend::cpu;
     use crate::types::*;
 
@@ -1845,22 +1951,44 @@ pub fn graph_plan_free(plan: &mut GraphPlan) {
 
 /// Get the estimated work buffer size needed for the graph.
 ///
-/// Returns an estimate of the bytes needed for temporary storage
-/// during graph computation. In a full implementation, this would
-/// calculate based on tensor sizes and operation requirements.
+/// Calculates the work buffer size based on:
+/// - The largest tensor in the graph (as scratch space)
+/// - Additional headroom for operation-specific temporary buffers
+///
+/// The returned size is suitable for passing to `graph_plan` to allocate
+/// a work buffer for scratch space during computation.
 pub fn graph_plan_work_size(graph: &Graph) -> usize {
-    let mut total = 0usize;
+    // Find the largest tensor in the graph
+    let mut max_tensor_bytes: usize = 0;
+    let mut total_tensor_bytes: usize = 0;
+
     for i in 0..graph.n_nodes {
         if !graph.nodes[i].is_null() {
             let node = unsafe { &*graph.nodes[i] };
             if !node.tensor.is_null() {
                 let tensor = unsafe { &*node.tensor };
-                total += tensor.nbytes();
+                let tensor_bytes = tensor.nbytes();
+                total_tensor_bytes += tensor_bytes;
+                if tensor_bytes > max_tensor_bytes {
+                    max_tensor_bytes = tensor_bytes;
+                }
             }
         }
     }
-    // Estimate: 2x the total tensor size for temporary buffers
-    total.saturating_mul(2)
+
+    // Work buffer sizing strategy:
+    // - Minimum 1 MB for small graphs
+    // - 4x the largest tensor for operation scratch space
+    // - At least 1/8 of total tensor size as overhead
+    let mut result = max_tensor_bytes.saturating_mul(4);
+    result = result.max(1024 * 1024); // Minimum 1 MB
+    result = result.max(total_tensor_bytes / 8); // At least 1/8 of total
+
+    // Add headroom for nested operations (conv, im2col, attention, etc.)
+    result = result.saturating_mul(2);
+
+    // Align to MEM_ALIGN boundary
+    result.next_multiple_of(MEM_ALIGN)
 }
 
 /// Create a graph plan for repeated execution.
@@ -1874,7 +2002,9 @@ pub fn graph_plan_work_size(graph: &Graph) -> usize {
 /// * `n_threads` - Number of threads to use
 ///
 /// # Returns
-/// A `GraphPlan` with pre-computed execution order and work buffer
+/// A `GraphPlan` with pre-computed execution order and work buffer.
+/// The work buffer is automatically allocated and will be freed when
+/// the plan is dropped.
 pub fn graph_plan(graph: &Graph, n_threads: usize) -> GraphPlan {
     let work_size = graph_plan_work_size(graph);
     let order = get_topological_order(graph);
@@ -1888,6 +2018,11 @@ pub fn graph_plan(graph: &Graph, n_threads: usize) -> GraphPlan {
     plan.n_nodes = n;
 
     plan
+}
+
+/// Check if the plan's work buffer was successfully allocated.
+pub fn graph_plan_has_work(plan: &GraphPlan) -> bool {
+    !plan.work_data.is_null()
 }
 
 /// Get first tensor from context (already exists as get_first_tensor, expose as function)
@@ -2000,6 +2135,90 @@ pub fn new_graph(_ctx: &crate::context::Context) -> Graph {
 // ============================================================================
 // Backpropagation support
 // ============================================================================
+
+/// Compute topological **layers** of nodes using Kahn's algorithm.
+///
+/// Each layer contains nodes whose dependencies are all in earlier layers.
+/// Nodes within the same layer can execute in parallel.
+///
+/// # Returns
+/// A vector of layers, where each layer is a slice of node indices.
+/// Layers are ordered so that all dependencies of a node appear in
+/// earlier layers.
+pub fn get_topological_layers(graph: &Graph) -> Vec<Vec<usize>> {
+    let n = graph.n_nodes;
+    if n == 0 {
+        return Vec::new();
+    }
+
+    // Compute in-degree for each node and build adjacency list
+    let mut in_degree = vec![0usize; n];
+    let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
+
+    for i in 0..n {
+        if graph.nodes[i].is_null() {
+            continue;
+        }
+        let node = unsafe { &*graph.nodes[i] };
+
+        // For each dependency (prev), add edge from prev -> current
+        for j in 0..node.n_prev {
+            if !node.prev[j].is_null() {
+                // Find the index of this prev node
+                for k in 0..n {
+                    if !graph.nodes[k].is_null() && graph.nodes[k] == node.prev[j] {
+                        adj[k].push(i);
+                        in_degree[i] += 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Kahn's algorithm with level tracking
+    let mut current_layer: Vec<usize> = Vec::new();
+    let mut layers: Vec<Vec<usize>> = Vec::new();
+
+    for i in 0..n {
+        if !graph.nodes[i].is_null() && in_degree[i] == 0 {
+            current_layer.push(i);
+        }
+    }
+
+    let mut remaining = n;
+    while !current_layer.is_empty() {
+        layers.push(current_layer.clone());
+
+        let mut next_layer = Vec::new();
+        for &u in &current_layer {
+            for &v in &adj[u] {
+                in_degree[v] -= 1;
+                if in_degree[v] == 0 {
+                    next_layer.push(v);
+                    remaining -= 1;
+                }
+            }
+        }
+
+        current_layer = next_layer;
+    }
+
+    // If we didn't process all nodes, there's a cycle — add remaining
+    if remaining > 0 {
+        let mut remaining_nodes = Vec::new();
+        for i in 0..n {
+            if !graph.nodes[i].is_null() && in_degree[i] > 0 {
+                remaining_nodes.push(i);
+            }
+        }
+        if !remaining_nodes.is_empty() {
+            layers.push(remaining_nodes);
+        }
+    }
+
+    layers
+}
 
 /// Get topological order of nodes using Kahn's algorithm.
 ///
@@ -2543,6 +2762,60 @@ mod tests {
         assert!(plan.n_nodes > 0);
         assert!(plan.n_threads > 0);
         assert!(plan.work_size > 0);
+
+        // Verify work buffer allocation
+        assert!(graph_plan_has_work(&plan));
+        assert!(plan.work_data_ptr().is_some());
+        assert_eq!(plan.work_size(), plan.work_size);
+    }
+
+    #[test]
+    fn test_graph_plan_work_size() {
+        let mut graph = Graph::new();
+        let ne = [1024, 1024, 0, 0];
+
+        let t1 = Box::new(Tensor::new(Type::F32, &ne));
+        let t2 = Box::new(Tensor::new(Type::F32, &ne));
+
+        let t1_ptr = &*t1 as *const Tensor as *mut Tensor;
+        let t2_ptr = &*t2 as *const Tensor as *mut Tensor;
+        build_forward(&mut graph, t1_ptr).unwrap();
+        let _ = build_forward_expand(&mut graph, t2_ptr);
+
+        // Work size should be at least 1 MB (minimum)
+        let work_size = graph_plan_work_size(&graph);
+        assert!(work_size >= 1024 * 1024);
+
+        // Work size should be aligned to MEM_ALIGN (16 bytes)
+        assert_eq!(work_size % MEM_ALIGN, 0);
+    }
+
+    #[test]
+    fn test_graph_plan_empty_graph() {
+        let graph = Graph::new();
+        let plan = graph_plan(&graph, 4);
+
+        // Empty graph should still have a plan with minimum work buffer
+        assert_eq!(plan.n_nodes, 0);
+        assert!(plan.work_size >= 1024 * 1024);
+        assert!(graph_plan_has_work(&plan));
+    }
+
+    #[test]
+    fn test_graph_plan_drop() {
+        let mut graph = Graph::new();
+
+        let t1 = Box::new(Tensor::new(Type::F32, &[64, 64, 0, 0]));
+        let t1_ptr = &*t1 as *const Tensor as *mut Tensor;
+        build_forward(&mut graph, t1_ptr).unwrap();
+
+        {
+            let plan = graph_plan(&graph, 4);
+            let work_ptr = plan.work_data_ptr().unwrap();
+            assert!(!work_ptr.is_null());
+
+            // Plan drops here, work buffer should be freed
+        }
     }
 
     #[test]
@@ -2593,5 +2866,137 @@ mod tests {
         // Should succeed with cycle detection
         let result = build_forward(&mut graph, tensor_ptr);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_topological_layers_empty_graph() {
+        let graph = Graph::new();
+        let layers = get_topological_layers(&graph);
+        assert!(layers.is_empty());
+    }
+
+    #[test]
+    fn test_topological_layers_single_node() {
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+
+        let tensor = Box::new(Tensor::new(Type::F32, &ne));
+        let tensor_ptr = &*tensor as *const Tensor as *mut Tensor;
+        build_forward(&mut graph, tensor_ptr).unwrap();
+
+        let layers = get_topological_layers(&graph);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].len(), 1);
+    }
+
+    #[test]
+    fn test_topological_layers_dependencies() {
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+
+        let mut t1 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t2 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t3 = Box::new(Tensor::new(Type::F32, &ne));
+
+        t3.op = Op::Add;
+        t3.set_src(0, &mut *t1);
+        t3.set_src(1, &mut *t2);
+
+        let t3_ptr = &*t3 as *const Tensor as *mut Tensor;
+        build_forward(&mut graph, t3_ptr).unwrap();
+
+        let layers = get_topological_layers(&graph);
+        // Should have 2 layers: [t1, t2] (indep), [t3] (depends on both)
+        assert_eq!(layers.len(), 2);
+        // Layer 0 should have 2 independent nodes
+        assert_eq!(layers[0].len(), 2);
+        // Layer 1 should have the dependent node
+        assert_eq!(layers[1].len(), 1);
+    }
+
+    #[test]
+    fn test_topological_layers_all_independent() {
+        let mut graph = Graph::new();
+        let ne = [5, 0, 0, 0];
+
+        for _ in 0..5 {
+            let tensor = Box::new(Tensor::new(Type::F32, &ne));
+            let ptr = &*tensor as *const Tensor as *mut Tensor;
+            let node = Box::into_raw(Box::new(GraphNode::new(ptr, Op::None)));
+            graph.add_node(node).unwrap();
+        }
+
+        let layers = get_topological_layers(&graph);
+        // All 5 nodes are independent, so they should all be in one layer
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].len(), 5);
+    }
+
+    #[test]
+    fn test_graph_compute_parallel() {
+        use crate::context::Context;
+        use crate::InitParams;
+
+        let mut graph = Graph::new();
+
+        // Create tensors with allocated data using Context
+        let params = InitParams::default_init();
+        let mut ctx = Context::new(params);
+
+        let _t1 = ctx.new_tensor_1d(Type::F32, 10);
+        let _t2 = ctx.new_tensor_1d(Type::F32, 10);
+        let t3 = ctx.new_tensor_1d(Type::F32, 10);
+
+        let t3_ptr = &t3 as *const Tensor as *mut Tensor;
+        build_forward(&mut graph, t3_ptr).unwrap();
+
+        // Graph compute should succeed
+        let result = graph_compute(&mut graph, 4);
+        assert!(result.is_ok());
+
+        // Verify graph is marked unmodified
+        assert!(!graph.is_modified());
+    }
+
+    #[test]
+    fn test_topological_layers_many() {
+        // Test with a diamond dependency pattern
+        //     t1  t2
+        //      \/  \/
+        //      t3  t4
+        //        \/ /
+        //        t5
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+
+        let mut t1 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t2 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t3 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t4 = Box::new(Tensor::new(Type::F32, &ne));
+        let mut t5 = Box::new(Tensor::new(Type::F32, &ne));
+
+        t3.op = Op::Add;
+        t3.set_src(0, &mut *t1);
+        t3.set_src(1, &mut *t2);
+
+        t4.op = Op::Mul;
+        t4.set_src(0, &mut *t1);
+        t4.set_src(1, &mut *t2);
+
+        t5.op = Op::Add;
+        t5.set_src(0, &mut *t3);
+        t5.set_src(1, &mut *t4);
+
+        let t5_ptr = &*t5 as *const Tensor as *mut Tensor;
+        build_forward(&mut graph, t5_ptr).unwrap();
+
+        let layers = get_topological_layers(&graph);
+        // Layer 0: [t1, t2] (no deps)
+        // Layer 1: [t3, t4] (depend on layer 0)
+        // Layer 2: [t5] (depends on layer 1)
+        assert_eq!(layers.len(), 3);
+        assert_eq!(layers[0].len(), 2);
+        assert_eq!(layers[1].len(), 2);
+        assert_eq!(layers[2].len(), 1);
     }
 }
