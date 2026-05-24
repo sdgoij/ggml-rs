@@ -1,7 +1,7 @@
 //! GGUF file writer
 
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use crate::gguf::types::*;
@@ -861,7 +861,7 @@ impl crate::gguf::types::GgufTensorInfo {
 
         if self.type_.is_quantized() {
             let total_elements: i64 = self.ne[..self.n_dims].iter().product();
-            let num_blocks = ((total_elements as usize + block_size - 1) / block_size);
+            let num_blocks = (total_elements as usize + block_size - 1) / block_size;
             num_blocks * block_size
         } else {
             let total_elements: i64 = self.ne[..self.n_dims].iter().product();

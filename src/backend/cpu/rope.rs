@@ -10,6 +10,7 @@ use crate::types::{RoPEType, Type};
 use crate::Fp16;
 
 /// Maximum number of elements per row for stack allocation
+#[allow(dead_code)]
 const MAX_ROW_SIZE: usize = 4096;
 
 // ============================================================================
@@ -61,7 +62,7 @@ fn rope_yarn(
 fn rope_yarn_corr_dims(
     n_dims: i32,
     n_ctx_orig: i32,
-    freq_base: f32,
+    _freq_base: f32,
     beta_fast: f32,
     beta_slow: f32,
 ) -> [f32; 2] {
@@ -124,7 +125,7 @@ fn compute_mrope_cache(
     pos_e: i64,
     sections: &[i32; 4],
     is_imrope: bool,
-    is_vision: bool,
+    _is_vision: bool,
     freq_scale: f32,
     freq_factors: Option<&[f32]>,
     corr_dims: &[f32; 2],
@@ -137,7 +138,7 @@ fn compute_mrope_cache(
     let mut cache = vec![0.0f32; ne0 as usize];
     let sect_dims = sections[0] + sections[1] + sections[2] + sections[3];
     let sec_w = sections[1] + sections[0];
-    let sec_e = sections[2] + sec_w;
+    let _sec_e = sections[2] + sec_w;
 
     let mut theta_t = pos_t as f32;
     let mut theta_h = pos_h as f32;
@@ -210,7 +211,7 @@ fn rotate_pairs_normal<T: Copy + Default>(
     T: From<f32>,
 {
     for i0 in (0..n_dims).step_by(2) {
-        let ic = i0; // For Normal mode, ic = i0
+        let _ic = i0; // For Normal mode, ic = i0
         let cos_theta = cache[i0 as usize];
         let sin_theta = cache[(i0 + 1) as usize];
 
@@ -242,10 +243,10 @@ fn rotate_pairs_neox<T: Copy + Default>(
         let sin_theta = cache[(i0 + 1) as usize];
 
         let x0: f32 = src_data[ic as usize].into();
-        let x1: f32 = src_data[(ic as usize + n_dims_half as usize)].into();
+        let x1: f32 = src_data[ic as usize + n_dims_half as usize].into();
 
         dst_data[ic as usize] = T::from(x0 * cos_theta - x1 * sin_theta);
-        dst_data[(ic as usize + n_dims_half as usize)] = T::from(x0 * sin_theta + x1 * cos_theta);
+        dst_data[ic as usize + n_dims_half as usize] = T::from(x0 * sin_theta + x1 * cos_theta);
     }
 }
 
@@ -267,10 +268,10 @@ fn rotate_pairs_vision<T: Copy + Default>(
         let sin_theta = cache[(i0 + 1) as usize];
 
         let x0: f32 = src_data[i0 as usize].into();
-        let x1: f32 = src_data[(i0 as usize + (n_dims / 2) as usize)].into();
+        let x1: f32 = src_data[i0 as usize + (n_dims / 2) as usize].into();
 
         dst_data[i0 as usize] = T::from(x0 * cos_theta - x1 * sin_theta);
-        dst_data[(i0 as usize + (n_dims / 2) as usize)] = T::from(x0 * sin_theta + x1 * cos_theta);
+        dst_data[i0 as usize + (n_dims / 2) as usize] = T::from(x0 * sin_theta + x1 * cos_theta);
     }
 }
 

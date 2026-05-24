@@ -48,16 +48,16 @@ pub fn flash_attn_ext_one_chunk_f32(
     ic_start: i64,
     ic_end: i64,
 ) {
-    let DK = q_ne[0];
-    let DV = v_ne[0];
-    let N = q_ne[1];
+    let dk = q_ne[0];
+    let dv = v_ne[0];
+    let n = q_ne[1];
 
     let n_head = q_ne[2];
 
     // Compute head index for this query
-    let iq3 = ir / (n_head * N);
-    let iq2 = (ir - iq3 * n_head * N) / N;
-    let iq1 = (ir - iq3 * n_head * N - iq2 * N);
+    let iq3 = ir / (n_head * n);
+    let iq2 = (ir - iq3 * n_head * n) / n;
+    let iq1 = ir - iq3 * n_head * n - iq2 * n;
 
     let h = iq2; // head index
 
@@ -90,23 +90,23 @@ pub fn flash_attn_ext_one_chunk_f32(
     };
 
     // Online softmax state
-    let mut S: f32 = 0.0; // sum
-    let mut M: f32 = f32::NEG_INFINITY; // maximum
+    let mut s: f32 = 0.0; // sum
+    let mut m: f32 = f32::NEG_INFINITY; // maximum
 
     // Working buffers
-    let mut VKQ32 = vec![0.0f32; DK as usize + 2 * DV as usize + CACHE_LINE_SIZE_F32];
-    let mut Q_q = vec![0.0f32; DK as usize]; // temporary buffer for Q
+    let mut vkq32 = vec![0.0f32; dk as usize + 2 * dv as usize + CACHE_LINE_SIZE_F32];
+    let mut q_q = vec![0.0f32; dk as usize]; // temporary buffer for Q
 
     // Copy Q to working buffer
-    Q_q.copy_from_slice(&VKQ32[..DK as usize]);
+    q_q.copy_from_slice(&vkq32[..dk as usize]);
 
     // Compute Q index offsets
     let q_offset = (iq1 as usize) * (q_nb[1] / 4)
         + (iq2 as usize) * (q_nb[2] / 4)
         + (iq3 as usize) * (q_nb[3] / 4);
 
-    let q_row = &q[q_offset..q_offset + DK as usize];
-    Q_q[..DK as usize].copy_from_slice(q_row);
+    let q_row = &q[q_offset..q_offset + dk as usize];
+    q_q[..dk as usize].copy_from_slice(q_row);
 
     // Broadcast factors
     let rk2 = if k_ne[2] > 0 { q_ne[2] / k_ne[2] } else { 1 };
@@ -154,20 +154,20 @@ pub fn flash_attn_ext_one_chunk_f32(
             + (ik2 as usize) * (k_nb[2] / 4)
             + (ik3 as usize) * (k_nb[3] / 4);
 
-        let k_row = &k[k_offset..k_offset + DK as usize];
-        let s = dot_product_f32(DK as usize, k_row, &Q_q);
+        let k_row = &k[k_offset..k_offset + dk as usize];
+        let s_tmp = dot_product_f32(dk as usize, k_row, &q_q);
 
-        let mut s = s * effective_scale; // scale
+        let mut s_val = s_tmp * effective_scale; // scale
 
         // Apply softcap if enabled
         if logit_softcap != 0.0 {
-            s = logit_softcap * s.tanh();
+            s_val = logit_softcap * s_val.tanh();
         }
 
         // Apply mask
-        s += mv;
+        s_val += mv;
 
-        let Mold = M;
+        let mold = m;
 
         let mut ms: f32 = 1.0; // scale factor for VKQ
         let mut vs: f32 = 1.0; // post-softmax KQ value
@@ -177,45 +177,46 @@ pub fn flash_attn_ext_one_chunk_f32(
             + (iv2 as usize) * (v_nb[2] / 4)
             + (iv3 as usize) * (v_nb[3] / 4);
 
-        let v_row = &v[v_offset..v_offset + DV as usize];
+        let v_row = &v[v_offset..v_offset + dv as usize];
 
         // Get mutable reference to the VKQ accumulator
-        let vkq_offset = DK as usize;
-        let v_start = DK as usize;
-        let v_end = DK as usize + DV as usize;
+        let vkq_offset = dk as usize;
+        let _vkq_offset = vkq_offset;
+        let v_start = dk as usize;
+        let v_end = dk as usize + dv as usize;
 
-        if s > M {
-            // s is new maximum
-            M = s;
-            ms = (Mold - M).exp();
+        if s_val > m {
+            // s_val is new maximum
+            m = s_val;
+            ms = (mold - m).exp();
 
             // V = V * exp(Mold - M)
             for d in v_start..v_end {
-                VKQ32[d] *= ms;
+                vkq32[d] *= ms;
             }
         } else {
             // No new maximum
-            vs = (s - M).exp();
+            vs = (s_val - m).exp();
         }
 
-        // V += v * exp(s - M)
+        // V += v * exp(s_val - M)
         for d in v_start..v_end {
-            VKQ32[d] += v_row[d - v_start] * vs;
+            vkq32[d] += v_row[d - v_start] * vs;
         }
 
-        S = S * ms + vs;
+        s = s * ms + vs;
     }
 
     // Compute final output: VKQ / S
-    let S_inv = if S == 0.0 { 0.0 } else { 1.0 / S };
+    let s_inv = if s == 0.0 { 0.0 } else { 1.0 / s };
 
     // Write result to destination
     let dst_offset = (iq1 as usize) * (dst_ne[1] as usize)
         + (iq2 as usize)
         + (iq3 as usize) * (dst_ne[2] as usize) * (dst_ne[1] as usize);
 
-    for d in 0..DV as usize {
-        dst[dst_offset + d] = VKQ32[DK as usize + d] * S_inv;
+    for d in 0..dv as usize {
+        dst[dst_offset + d] = vkq32[dk as usize + d] * s_inv;
     }
 }
 
@@ -243,11 +244,11 @@ pub fn flash_attn_ext_tiled_f32(
     ir0: i64,
     ir1: i64,
 ) {
-    let DK = q_ne[0];
-    let DV = v_ne[0];
-    let N = q_ne[1];
+    let _dk = q_ne[0];
+    let dv = v_ne[0];
+    let _n = q_ne[1];
 
-    let n_head = q_ne[2];
+    let _n_head = q_ne[2];
 
     // Rows per thread
     let nr = ((ir1 - ir0) + nth as i64 - 1) / nth as i64;
@@ -275,7 +276,7 @@ pub fn flash_attn_ext_tiled_f32(
                 v_nb,
                 mask,
                 None,
-                &mut dst[..DV as usize], // Use dst as accumulator
+                &mut dst[..dv as usize], // Use dst as accumulator
                 dst_ne,
                 scale,
                 max_bias,
@@ -320,10 +321,10 @@ pub fn execute_flash_attn(
     ith: usize,
     nth: usize,
 ) {
-    let DK = q.ne[0];
-    let DV = v.ne[0];
-    let N = q.ne[1];
-    let n_head = q.ne[2];
+    let _dk = q.ne[0];
+    let _dv = v.ne[0];
+    let _n = q.ne[1];
+    let _n_head = q.ne[2];
 
     // Get data slices
     let q_data =
@@ -419,14 +420,14 @@ pub fn execute_flash_attn_back(
     l: &crate::Tensor, // softmax log sums from forward
     dst: &mut crate::Tensor,
     scale: f32,
-    max_bias: f32,
+    _max_bias: f32,
     logit_softcap: f32,
     ith: usize,
     nth: usize,
 ) {
-    let DK = q.ne[0];
-    let DV = v.ne[0];
-    let N = q.ne[1];
+    let dk = q.ne[0];
+    let dv = v.ne[0];
+    let n = q.ne[1];
     let n_head = q.ne[2];
 
     // Use l for log sums if needed
@@ -459,11 +460,11 @@ pub fn execute_flash_attn_back(
     let ir1 = (ir0 + nr).min(q.ne[3] * q.ne[2] * q.ne[1]);
 
     for ir in ir0..ir1 {
-        let iq3 = ir / (n_head as i64 * N);
-        let iq2 = (ir - iq3 * n_head * N) / N;
-        let iq1 = (ir - iq3 * n_head * N - iq2 * N);
+        let iq3 = ir / (n_head as i64 * n);
+        let iq2 = (ir - iq3 * n_head * n) / n;
+        let iq1 = ir - iq3 * n_head * n - iq2 * n;
 
-        let h = iq2 as usize; // head index
+        let _h = iq2 as usize; // head index
 
         // Get Q, ddst, p for this position
         let q_offset = (iq1 as usize) * (q.nb[1] / 4)
@@ -474,8 +475,8 @@ pub fn execute_flash_attn_back(
             + (iq2 as usize) * (ddst.nb[2] / 4)
             + (iq3 as usize) * (ddst.nb[3] / 4);
 
-        let q_row = &q_data[q_offset..q_offset + DK as usize];
-        let d_row = &ddst_data[ddst_offset..ddst_offset + DV as usize];
+        let q_row = &q_data[q_offset..q_offset + dk as usize];
+        let d_row = &ddst_data[ddst_offset..ddst_offset + dv as usize];
 
         // Effective scale
         let effective_scale = if logit_softcap != 0.0 {
@@ -486,32 +487,32 @@ pub fn execute_flash_attn_back(
 
         // Compute dQ, dK, dV for this row
         // Simplified: accumulate gradients
-        let dQ = vec![0.0f32; DK as usize];
-        let mut dV = vec![0.0f32; v.ne[1] as usize * DV as usize];
+        let d_q = vec![0.0f32; dk as usize];
+        let mut d_v = vec![0.0f32; v.ne[1] as usize * dv as usize];
 
         for ic in 0..k.ne[1] {
             let k_offset = (ic as usize) * (k.nb[1] / 4);
             let v_offset = (ic as usize) * (v.nb[1] / 4);
             let p_offset = (ic as usize) * (p.nb[1] / 4);
 
-            let k_row = &k_data[k_offset..k_offset + DK as usize];
-            let v_row = &v_data[v_offset..v_offset + DV as usize];
+            let k_row = &k_data[k_offset..k_offset + dk as usize];
+            let _v_row = &v_data[v_offset..v_offset + dv as usize];
             let p_row = &p_data[p_offset..p_offset + k.ne[1] as usize];
 
             // Compute attention gradient contribution
-            let mut pk = 0.0f32;
-            for d in 0..DK as usize {
-                pk += q_row[d] * k_row[d];
+            let mut _pk = 0.0f32;
+            for d in 0..dk as usize {
+                _pk += q_row[d] * k_row[d];
             }
-            pk *= effective_scale;
+            _pk *= effective_scale;
 
             if logit_softcap != 0.0 {
-                pk = logit_softcap * pk.tanh();
+                _pk = logit_softcap * _pk.tanh();
             }
 
             // dV accumulation
-            for d in 0..DV as usize {
-                dV[(ic as usize) * DV as usize + d] += p_row[0] * d_row[d];
+            for d in 0..dv as usize {
+                d_v[(ic as usize) * dv as usize + d] += p_row[0] * d_row[d];
             }
         }
 
@@ -520,8 +521,8 @@ pub fn execute_flash_attn_back(
             + (iq2 as usize) * (dst.nb[2] / 4)
             + (iq3 as usize) * (dst.nb[3] / 4);
 
-        for d in 0..DK as usize {
-            dst_data[dst_q_offset + d] += dQ[d];
+        for d in 0..dk as usize {
+            dst_data[dst_q_offset + d] += d_q[d];
         }
     }
 }
@@ -541,6 +542,7 @@ fn dot_product_f32(n: usize, x: &[f32], y: &[f32]) -> f32 {
 }
 
 /// Scale a slice by a scalar
+#[allow(dead_code)]
 fn scale_slice_f32(data: &mut [f32], scalar: f32, n: usize) {
     let len = n.min(data.len());
     for i in 0..len {

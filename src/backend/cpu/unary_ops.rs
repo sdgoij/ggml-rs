@@ -146,6 +146,7 @@ fn gelu_approx(x: f32) -> f32 {
 }
 
 /// SiLU (Sigmoid Linear Unit)
+#[allow(dead_code)]
 fn silu(x: f32) -> f32 {
     x * sigmoid(x)
 }
@@ -184,13 +185,13 @@ fn relu_back(x: f32, dz: f32) -> f32 {
 
 /// Tanh backward
 #[allow(dead_code)]
-fn tanh_back(x: f32, y: f32, dz: f32) -> f32 {
+fn tanh_back(_x: f32, y: f32, dz: f32) -> f32 {
     dz * (1.0 - y * y)
 }
 
 /// Sigmoid backward
 #[allow(dead_code)]
-fn sigmoid_back(x: f32, y: f32, dz: f32) -> f32 {
+fn sigmoid_back(_x: f32, y: f32, dz: f32) -> f32 {
     dz * y * (1.0 - y)
 }
 
@@ -218,6 +219,7 @@ fn sigmoid(x: f32) -> f32 {
 }
 
 /// Compute softplus for use in other functions
+#[allow(dead_code)]
 #[inline]
 fn softplus(x: f32) -> f32 {
     if x > 20.0 {

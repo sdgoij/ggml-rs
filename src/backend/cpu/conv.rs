@@ -495,7 +495,7 @@ pub fn execute_conv_transpose_2d_f32(
     let ip1 = (ip0 + dp).min(np);
 
     for i2 in ip0..ip1 {
-        let dst_base = (i2 as usize) * dst.nb[2] as usize;
+        let _dst_base = (i2 as usize) * dst.nb[2] as usize;
 
         for i11 in 0..sh {
             for i10 in 0..sw {
@@ -510,7 +510,7 @@ pub fn execute_conv_transpose_2d_f32(
                         if dst_y < dst.ne[1] && dst_x < dst.ne[0] {
                             let i2_us = i2 as usize;
                             let i11_us = i11 as usize;
-                            let k_idx = (i00 * kh * cout * cin
+                            let _k_idx = (i00 * kh * cout * cin
                                 + i01 * cout * cin
                                 + i2_us as i64 * cin
                                 + i11_us as i64) as usize;
@@ -563,7 +563,7 @@ pub fn execute_conv_transpose_2d_f16_f32(
     let ip1 = (ip0 + dp).min(np);
 
     for i2 in ip0..ip1 {
-        let dst_base = (i2 as usize) * dst.nb[2] as usize;
+        let _dst_base = (i2 as usize) * dst.nb[2] as usize;
 
         for i11 in 0..sh {
             for i10 in 0..sw {
@@ -740,7 +740,7 @@ mod tests {
         let kernel_w = 3_i64;
         let stride = 2_i32;
         let pad = 0_i32;
-        let dilation = 1_i32;
+        let _dilation = 1_i32;
 
         let output_w = (input_w - kernel_w + 2 * (pad as i64)) / (stride as i64) + 1;
 
@@ -754,7 +754,7 @@ mod tests {
         let kernel_w = 3_i64;
         let stride = 1_i32;
         let pad = 1_i32;
-        let dilation = 1_i32;
+        let _dilation = 1_i32;
 
         let output_w = (input_w - kernel_w + 2 * (pad as i64)) / (stride as i64) + 1;
 

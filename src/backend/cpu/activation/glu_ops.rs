@@ -48,7 +48,6 @@ fn execute_glu_f32(dst: &mut crate::Tensor, op: GLUOp, src: &crate::Tensor) {
                 GLUOp::SWIGLUOAI => silu(left[i]) * sigmoid(right[i]),
                 GLUOp::GEGLUERF => gelu_erf(left[i]) * sigmoid(right[i]),
                 GLUOp::GEGLUQuick => gelu_quick(left[i]) * sigmoid(right[i]),
-                _ => left[i] * sigmoid(right[i]),
             };
             dst_data[b * chunk_size + i] = val;
         }
@@ -86,7 +85,6 @@ fn execute_glu_f16(dst: &mut crate::Tensor, op: GLUOp, src: &crate::Tensor) {
                 GLUOp::SWIGLUOAI => silu_f16(left_val) * sigmoid_f16(right_val),
                 GLUOp::GEGLUERF => gelu_erf_f16(left_val) * sigmoid_f16(right_val),
                 GLUOp::GEGLUQuick => gelu_quick_f16(left_val) * sigmoid_f16(right_val),
-                _ => left_val * sigmoid_f16(right_val),
             };
 
             dst_data[b * chunk_size + i] = Fp16::from_f32(val).0;
@@ -131,7 +129,6 @@ fn execute_glu_bf16(dst: &mut crate::Tensor, op: GLUOp, src: &crate::Tensor) {
                 GLUOp::SWIGLUOAI => silu_f16(left_val) * sigmoid_f16(right_val),
                 GLUOp::GEGLUERF => gelu_erf_f16(left_val) * sigmoid_f16(right_val),
                 GLUOp::GEGLUQuick => gelu_quick_f16(left_val) * sigmoid_f16(right_val),
-                _ => left_val * sigmoid_f16(right_val),
             };
 
             dst_data[b * chunk_size + i] = crate::Bf16::from_f32(val).bits;
@@ -213,7 +210,6 @@ pub fn compute_glu_row(src_left: &[f32], src_right: &[f32], dst: &mut [f32], op:
             GLUOp::SWIGLUOAI => silu(src_left[i]) * sigmoid(src_right[i]),
             GLUOp::GEGLUERF => gelu_erf(src_left[i]) * sigmoid(src_right[i]),
             GLUOp::GEGLUQuick => gelu_quick(src_left[i]) * sigmoid(src_right[i]),
-            _ => src_left[i] * sigmoid(src_right[i]),
         };
     }
 }
@@ -261,7 +257,7 @@ mod tests {
         compute_glu_row(&left, &right, &mut dst, GLUOp::REGLU);
 
         for i in 0..3 {
-            let expected = left[i] * sigmoid(right[i]); // Actually REGLU = ReLU(a) * sigmoid(b)
+            let _expected = left[i] * sigmoid(right[i]); // Actually REGLU = ReLU(a) * sigmoid(b)
             let expected_reglu = left[i].max(0.0) * sigmoid(right[i]);
             assert!((dst[i] - expected_reglu).abs() < f32::EPSILON);
         }

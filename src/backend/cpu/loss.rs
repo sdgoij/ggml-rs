@@ -193,7 +193,7 @@ fn execute_cross_entropy_loss_back_f32(
         let dst_offset = i * n_classes;
 
         let probs_slice = &probs_data[probs_offset..probs_offset + n_classes];
-        let logits_slice = &logits_data[logits_offset..logits_offset + n_classes];
+        let _logits_slice = &logits_data[logits_offset..logits_offset + n_classes];
 
         // Gradient = grad * (probs - one_hot[target])
         // Note: target is stored in op_params[0] for the forward pass
@@ -202,7 +202,7 @@ fn execute_cross_entropy_loss_back_f32(
         let target = dst.op_params[0] as usize;
 
         for j in 0..n_classes {
-            let mut grad_logits = grad * (probs_slice[j] - if j == target { 1.0 } else { 0.0 });
+            let grad_logits = grad * (probs_slice[j] - if j == target { 1.0 } else { 0.0 });
             dst_data[dst_offset + j] = grad_logits;
         }
     }
@@ -320,7 +320,7 @@ fn execute_cross_entropy_loss_back_f16(
 
     for i in 0..batch_size {
         let probs_offset = i * n_classes;
-        let logits_offset = i * n_classes;
+        let _logits_offset = i * n_classes;
         let dst_offset = i * n_classes;
 
         let probs_slice = &probs_data[probs_offset..probs_offset + n_classes];

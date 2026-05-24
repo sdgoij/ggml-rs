@@ -347,12 +347,12 @@ pub fn vec_neg(a: &[f32], out: &mut [f32], n: usize) {
 pub fn matmul(
     a: &[f32],
     a_ne: &[i64; 4],
-    a_nb: &[usize; 4],
+    _a_nb: &[usize; 4],
     b: &[f32],
     b_ne: &[i64; 4],
-    b_nb: &[usize; 4],
+    _b_nb: &[usize; 4],
     c: &mut [f32],
-    c_ne: &[i64; 4],
+    _c_ne: &[i64; 4],
 ) {
     let m = a_ne[0];
     let k = a_ne[1];
@@ -393,8 +393,8 @@ pub fn matmul_transpose(a: &[f32], a_ne: &[i64; 4], b: &[f32], b_ne: &[i64; 4], 
 
 /// Matrix multiplication for batches: C[i] = A[i] * B[i]
 pub fn matmul_batch(a: &[f32], b: &[f32], c: &mut [f32], m: i64, k: i64, n: i64, batch: usize) {
-    let a_row_size = k;
-    let b_col_size = n;
+    let _a_row_size = k;
+    let _b_col_size = n;
     let a_size = m * k;
     let b_size = k * n;
     let c_size = m * n;
@@ -422,9 +422,10 @@ pub fn matmul_batch(a: &[f32], b: &[f32], c: &mut [f32], m: i64, k: i64, n: i64,
 // ============================================================================
 
 /// Compute softmax along a specific axis
-pub fn softmax_axis(data: &[f32], result: &mut [f32], ne: &[i64; 4], nb: &[usize; 4], axis: i32) {
+#[allow(dead_code)]
+pub fn softmax_axis(data: &[f32], result: &mut [f32], ne: &[i64; 4], _nb: &[usize; 4], axis: i32) {
     let n_dims = ne.iter().position(|&n| n == 0).unwrap_or(4);
-    let total_elems: i64 = ne[..n_dims].iter().product();
+    let _total_elems: i64 = ne[..n_dims].iter().product();
 
     match axis {
         0 => {

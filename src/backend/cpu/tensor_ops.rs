@@ -436,7 +436,7 @@ pub fn roll_tensor(tensor: &mut crate::Tensor, _shift: i64, _axis: usize) {
 }
 
 /// Arange tensor
-pub fn arange_tensor(tensor: &mut crate::Tensor, start: i32, end: i32, step: i32) {
+pub fn arange_tensor(tensor: &mut crate::Tensor, start: i32, _end: i32, step: i32) {
     let data = unsafe {
         std::slice::from_raw_parts_mut(tensor.data as *mut f32, tensor.nelements() as usize)
     };
@@ -1090,7 +1090,7 @@ mod tests {
 
     #[test]
     fn test_dup_tensor() {
-        let (mut src, src_ptr) = create_f32_tensor(5, Some(&[1.0, 2.0, 3.0, 4.0, 5.0]));
+        let (src, src_ptr) = create_f32_tensor(5, Some(&[1.0, 2.0, 3.0, 4.0, 5.0]));
         let (mut dst, dst_ptr) = create_f32_tensor(5, None);
 
         dup_tensor(&mut dst, &src);

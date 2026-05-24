@@ -5,7 +5,6 @@
 
 use crate::types::{ReductionOp, Type};
 use crate::Fp16;
-use std::f32::consts::LN_2;
 
 /// Execute a reduction operation on a tensor
 pub fn execute_reduction(dst: &mut crate::Tensor, op: ReductionOp, src: &crate::Tensor) {
@@ -466,7 +465,7 @@ mod tests {
         let data = [1.0, 2.0, 3.0];
         let lse = reduce_log_sum_exp(&data, 3);
         // lse(x) = log(sum(exp(x)))
-        let expected = (3.0f32).ln() + 3.0; // log(3) + 3 (approximation)
+        let _expected = (3.0f32).ln() + 3.0; // log(3) + 3 (approximation)
         assert!(lse > 0.0);
     }
 }

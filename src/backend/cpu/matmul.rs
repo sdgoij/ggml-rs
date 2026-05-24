@@ -873,7 +873,7 @@ mod tests {
         let block_size = 256usize;
 
         // Create Q2_K data: 1 block of 86 bytes
-        let mut a = vec![0u8; 86];
+        let a = vec![0u8; 86];
 
         // B matrix (256x3)
         let b = vec![0.0f32; 768];
@@ -900,7 +900,7 @@ mod tests {
         let block_size = 256usize;
 
         // Create Q4_K data: 1 block of 74 bytes
-        let mut a = vec![0u8; 74];
+        let a = vec![0u8; 74];
 
         let b = vec![0.0f32; 768];
         let mut c = vec![0.0f32; 9];
@@ -922,7 +922,7 @@ mod tests {
         let block_size = 256usize;
 
         // Create Q6_K data: 1 block of 138 bytes
-        let mut a = vec![0u8; 138];
+        let a = vec![0u8; 138];
 
         let b = vec![0.0f32; 768];
         let mut c = vec![0.0f32; 9];

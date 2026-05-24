@@ -234,8 +234,9 @@ pub fn build_forward_all(graph: &mut Graph, target: *mut Tensor) -> Result<(), &
 ///
 /// Executes all nodes in the graph in topological order.
 /// Each node's operation is computed using the CPU backend.
+#[allow(dead_code)]
 pub fn graph_compute(graph: &mut Graph, n_threads: usize) -> Result<(), crate::Status> {
-    let n_threads = n_threads.max(1);
+    let _n_threads = n_threads.max(1);
 
     // Build execution order (topological sort)
     let order = get_backward_graph_order(graph);
@@ -268,6 +269,7 @@ pub fn graph_compute(graph: &mut Graph, n_threads: usize) -> Result<(), crate::S
 }
 
 /// Execute a single node's operation
+#[allow(dead_code)]
 fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> {
     use crate::backend::cpu;
     use crate::types::*;
@@ -899,7 +901,7 @@ fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> {
         // DiagMaskInf - diagonal mask for attention
         Op::DiagMaskInf => {
             let n_past = tensor.op_params[0];
-            let value = f32::from_bits(tensor.op_params[1] as u32);
+            let _value = f32::from_bits(tensor.op_params[1] as u32);
             if tensor.src[0].is_null() {
                 return Err(crate::Status::Failed);
             }

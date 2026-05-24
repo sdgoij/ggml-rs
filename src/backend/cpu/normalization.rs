@@ -74,11 +74,11 @@ fn execute_normalization_f16(
         NormalizationOp::RMSNorm => {
             // Convert to f32, compute, convert back
             let f32_data: Vec<f32> = src_data.iter().map(|&x| Fp16(x).to_f32()).collect();
-            let mut dst_data = unsafe {
+            let dst_data = unsafe {
                 std::slice::from_raw_parts_mut(dst.data as *mut u16, dst.nelements() as usize)
             };
 
-            let ne = src.ne[0];
+            let _ne = src.ne[0];
             let n_dims = src.n_dims();
 
             if n_dims >= 2 {
@@ -97,7 +97,7 @@ fn execute_normalization_f16(
                     let scale = 1.0 / (rms + eps);
 
                     for i in 0..channel_size {
-                        dst_data[((start + i) as usize)] =
+                        dst_data[(start + i) as usize] =
                             Fp16::from_f32(channel_data[i as usize] * scale).0;
                     }
                 }
@@ -125,11 +125,11 @@ fn execute_normalization_bf16(
                 .iter()
                 .map(|&x| crate::Bf16 { bits: x }.to_f32())
                 .collect();
-            let mut dst_data = unsafe {
+            let dst_data = unsafe {
                 std::slice::from_raw_parts_mut(dst.data as *mut u16, dst.nelements() as usize)
             };
 
-            let ne = src.ne[0];
+            let _ne = src.ne[0];
             let n_dims = src.n_dims();
 
             if n_dims >= 2 {
@@ -148,7 +148,7 @@ fn execute_normalization_bf16(
                     let scale = 1.0 / (rms + eps);
 
                     for i in 0..channel_size {
-                        dst_data[((start + i) as usize)] =
+                        dst_data[(start + i) as usize] =
                             crate::Bf16::from_f32(channel_data[i as usize] * scale).bits;
                     }
                 }
@@ -181,9 +181,9 @@ fn execute_layer_norm_f32(
     eps: f32,
     center: bool,
 ) {
-    let ne = src.ne;
+    let _ne = src.ne;
     let n_dims = src.n_dims();
-    let nb = src.nb;
+    let _nb = src.nb;
 
     if n_dims < 2 {
         return;
@@ -229,9 +229,9 @@ fn execute_layer_norm_f32(
 
 /// Root mean square normalization
 fn execute_rms_norm_f32(dst: &mut crate::Tensor, src: &crate::Tensor, src_data: &[f32], eps: f32) {
-    let ne = src.ne;
+    let _ne = src.ne;
     let n_dims = src.n_dims();
-    let nb = src.nb;
+    let _nb = src.nb;
 
     if n_dims < 2 {
         return;
