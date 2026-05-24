@@ -120,6 +120,40 @@ pub fn execute_flash_attn_back(
     );
 }
 
+/// Execute multi-head Flash Attention operation with explicit head dimension support
+///
+/// This variant properly handles the multi-head attention pattern and supports
+/// Grouped Query Attention (GQA) where the number of key-value heads differs
+/// from the number of query heads.
+pub fn execute_flash_attn_multi_head(
+    q: &crate::Tensor,
+    k: &crate::Tensor,
+    v: &crate::Tensor,
+    dst: &mut crate::Tensor,
+    scale: f32,
+    max_bias: f32,
+    logit_softcap: f32,
+    ith: usize,
+    nth: usize,
+) {
+    flash_attn::execute_flash_attn_multi_head(
+        q,
+        k,
+        v,
+        dst,
+        scale,
+        max_bias,
+        logit_softcap,
+        ith,
+        nth,
+    );
+}
+
+/// Create a flash attention builder for configuring multi-head attention
+pub fn flash_attn_builder(q_dim: i64) -> flash_attn::FlashAttnBuilder {
+    flash_attn::FlashAttnBuilder::new(q_dim)
+}
+
 /// Execute convolution operation
 pub fn execute_conv(
     dst: &mut crate::Tensor,

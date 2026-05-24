@@ -111,7 +111,7 @@ Port Remaining ggml C++ Code to Rust
 #### 4.2 Flash Attention
 - [x] **Flash attention forward** — optimized forward with block-sparse support (*`execute_flash_attn` in `flash_attn.rs`)*
 - [x] **Flash attention backward** — complete `flash_attn_back` (*`execute_flash_attn_back` in `flash_attn.rs`)*
-- [ ] **Multi-head flash attention** — support for attention heads
+- [x] **Multi-head flash attention** — support for attention heads (*`execute_flash_attn_multi_head` with GQA, `FlashAttnBuilder`, head-first work distribution*)
 
 #### 4.3 GLU Operations
 - [x] **GLU variants** — full `ggml_glu_op` enum support *(enum in `enums.rs`, `reglu`/`geglu`/`swiglu` in `ops.rs`)*
