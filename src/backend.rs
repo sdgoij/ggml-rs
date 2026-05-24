@@ -5,6 +5,7 @@ pub mod cpu;
 use crate::tensor::Tensor;
 #[allow(unused_imports)]
 use crate::types::*;
+use crate::MEM_ALIGN;
 use std::ffi::c_void;
 
 // ============================================================================
@@ -32,6 +33,38 @@ pub struct BackendBufferType {
 
     /// Type ID
     type_id: u32,
+
+    /// Maximum buffer size
+    max_size: usize,
+
+    /// Alignment requirement
+    alignment: usize,
+}
+
+impl BackendBufferType {
+    /// Create a new backend buffer type
+    pub fn new(device: *mut BackendDevice, type_id: u32) -> Self {
+        Self {
+            device,
+            type_id,
+            max_size: usize::MAX,
+            alignment: MEM_ALIGN,
+        }
+    }
+
+    /// Get the maximum buffer size
+    pub fn get_max_size(&self) -> Option<usize> {
+        if self.max_size == usize::MAX {
+            None
+        } else {
+            Some(self.max_size)
+        }
+    }
+
+    /// Get the alignment requirement
+    pub fn alignment(&self) -> usize {
+        self.alignment
+    }
 }
 
 /// Backend device (GPU, CPU, etc.)
@@ -259,9 +292,26 @@ pub enum BufferUsage {
 }
 
 impl BackendBuffer {
+    /// Create a new backend buffer
+    pub fn new(buft: BackendBufferType, size: usize, usage: BufferUsage) -> Self {
+        Self {
+            buft,
+            size,
+            base: std::ptr::null_mut(),
+            alignment: 1,
+            max_size: size,
+            usage,
+        }
+    }
+
     /// Get the base pointer
     pub fn base(&self) -> *mut u8 {
         self.base
+    }
+
+    /// Get the buffer type
+    pub fn buft(&self) -> &BackendBufferType {
+        &self.buft
     }
 
     /// Get the buffer size
@@ -359,26 +409,31 @@ impl Default for BackendRegistry {
     }
 }
 
-/// Backend scheduler for managing multiple backends
-#[allow(dead_code)]
+/// Backend scheduler for managing multiple backends (legacy, moved to scheduler.rs)
 #[derive(Debug)]
 pub struct Scheduler {
     /// Registered backends
+    #[allow(dead_code)]
     backends: Vec<Backend>,
 
     /// Number of backends
+    #[allow(dead_code)]
     n_backends: usize,
 
     /// Number of splits
+    #[allow(dead_code)]
     n_splits: usize,
 
     /// Number of copies
+    #[allow(dead_code)]
     n_copies: usize,
 
     /// Allocator
+    #[allow(dead_code)]
     allocator: *mut c_void,
 }
 
+#[allow(dead_code)]
 impl Scheduler {
     /// Create a new scheduler with the given backends
     pub fn new(backends: &[Backend]) -> Self {
@@ -414,10 +469,7 @@ pub fn tensor_copy(_dst: &Tensor, _src: &Tensor) {
 /// Backend buffer type
 pub fn backend_buffer_type(_backend: &Backend, _type: crate::Type) -> BackendBufferType {
     // TODO: Implement proper buffer type creation
-    BackendBufferType {
-        device: std::ptr::null_mut(),
-        type_id: 0,
-    }
+    BackendBufferType::new(std::ptr::null_mut(), _type as u32)
 }
 
 /// Backend buffer allocation

@@ -27,6 +27,7 @@
 //! let z = add(&x, &y);
 //! ```
 
+mod allocator;
 mod backend;
 mod compute;
 mod context;
@@ -34,9 +35,24 @@ pub mod gguf;
 mod graph;
 pub mod ops;
 pub mod quantize;
+mod scheduler;
 mod tensor;
 pub mod threading;
 pub mod types;
+
+// Re-export allocator module
+pub use allocator::{
+    align_up, hash_tensor, min_graph_buffer_size, AllocationError, BufferAddress, DynTallocr,
+    FreeBlock, Gallocr, GallocrNodeMapping, LeafAlloc, NodeAlloc, Tallocr, TallocrChunk,
+    TensorHash, VBuffer,
+};
+
+// Re-export scheduler module
+pub use scheduler::{
+    best_backend, create_default_registry, enumerate_backends, BackendRegistration,
+    BackendSchedule, DeviceCaps, DeviceInfo, DeviceType, GraphAllocation, Scheduler, SplitMapping,
+    MAX_SCHEDULE_SPLITS,
+};
 
 #[allow(ambiguous_glob_reexports)]
 pub use backend::*;

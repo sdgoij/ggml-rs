@@ -29,7 +29,9 @@ Port Remaining ggml C++ Code to Rust
 | Graph API | 7 | 9 | 78% |
 | System info (CPU) | 1 | 1 | 100% |
 | Backend types | 5 | 6 | 83% |
-| **PLAN tasks completed** | **~55** | **~120** | **~46%** |
+| Backend allocator | 9 | 9 | 100% |
+| Backend scheduler | 9 | 9 | 100% |
+| **PLAN tasks completed** | **~81** | **~136** | **~60%** |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -52,16 +54,26 @@ Port Remaining ggml C++ Code to Rust
 ### Phase 2: Backend Allocator & Scheduler
 
 #### 2.1 Allocator (`ggml-alloc` port)
-- [ ] **`ggml_backend_alloc_context`** — portable memory allocator for backend buffers
-- [ ] **Dynamic allocation** — growable buffer with automatic management
-- [ ] **Static allocation** — fixed-size buffer support
-- [ ] **Graph-compatible allocation** — allocate tensors within a graph context
+- [x] **`ggml_backend_alloc_context`** — portable memory allocator for backend buffers *(`Gallocr` in `allocator.rs`)*
+- [x] **Dynamic allocation** — growable buffer with automatic management *(`DynTallocr` with chunk-based growable allocation)*
+- [x] **Static allocation** — fixed-size buffer support *(`Tallocr` on single buffer)*
+- [x] **Graph-compatible allocation** — allocate tensors within a graph context *(`Gallocr::reserve`/`Gallocr::allocate`)*
+- [x] **`BufferAddress`** — relative memory addresses for cross-backend pointers
+- [x] **`TallocrChunk`** — free block management with best-fit/first-fit allocation
+- [x] **`VBuffer`** — vector buffer managing multiple backend buffers
+- [x] **`TensorHash`** — tensor deduplication for graph allocation
+- [x] **`AllocationError`** — error types for allocation failures
 
 #### 2.2 Scheduler (`ggml-backend-sched` port)
-- [ ] **Backend scheduler** — distribute tensors across backends *(`Scheduler` struct exists as stub)*
-- [ ] **Split computation** — multi-device tensor splitting
-- [ ] **Graph allocation** — allocate compute graphs across backends
-- [ ] **Synchronization** — handle cross-backend tensor transfers
+- [x] **Backend scheduler** — distribute tensors across backends *(`Scheduler` struct in `scheduler.rs`)*
+- [x] **Split computation** — multi-device tensor splitting *(`MAX_SCHEDULE_SPLITS`, `SplitMapping`)*
+- [x] **Graph allocation** — allocate compute graphs across backends *(`Scheduler::allocate_graph`)*
+- [x] **Synchronization** — handle cross-backend tensor transfers *(`Scheduler::synchronize`)*
+- [x] **`BackendSchedule`** — tensor-to-backend mapping
+- [x] **`BackendRegistration`** — backend registration with device info
+- [x] **`enumerate_backends`** — enumerate available backends
+- [x] **`best_backend`** — select best backend for computation
+- [x] **`create_default_registry`** — create default backend registry
 
 ### Phase 3: Remaining Binary & Reduction Operations
 
