@@ -1,15 +1,14 @@
 //! Compute operations for executing computation graphs
 
 use crate::graph::{Graph, GraphPlan};
-use crate::ops::*;
 use crate::tensor::Tensor;
 use crate::types::*;
 use crate::Status;
-use std::ffi::c_void;
 
 /// Compute a graph
 ///
 /// Executes the computation graph and stores results in the output tensors.
+#[allow(dead_code)]
 pub fn graph_compute(_graph: &mut Graph, _plan: &mut GraphPlan) -> Status {
     // TODO: Implement graph computation
     Status::Success
@@ -334,6 +333,153 @@ pub fn vec_neg(a: &[f32], out: &mut [f32], n: usize) {
     let len = n.min(a.len()).min(out.len());
     for i in 0..len {
         out[i] = -a[i];
+    }
+}
+
+// ============================================================================
+// Matrix multiplication
+// ============================================================================
+
+/// Matrix multiplication: C = A * B
+///
+/// For matrix A (MxK) and B (KxN), computes C (MxN)
+/// where C[i,j] = sum_k(A[i,k] * B[k,j])
+pub fn matmul(
+    a: &[f32],
+    a_ne: &[i64; 4],
+    a_nb: &[usize; 4],
+    b: &[f32],
+    b_ne: &[i64; 4],
+    b_nb: &[usize; 4],
+    c: &mut [f32],
+    c_ne: &[i64; 4],
+) {
+    let m = a_ne[0];
+    let k = a_ne[1];
+    let n = b_ne[1];
+
+    // Iterate over output matrix
+    for i in 0..m {
+        for j in 0..n {
+            let mut sum = 0.0;
+            for l in 0..k {
+                let a_idx = (i as usize) * (k as usize) + (l as usize);
+                let b_idx = (l as usize) * (n as usize) + (j as usize);
+                sum += a[a_idx] * b[b_idx];
+            }
+            c[(i as usize) * (n as usize) + (j as usize)] = sum;
+        }
+    }
+}
+
+/// Matrix multiplication with transposition: C = A^T * B
+pub fn matmul_transpose(a: &[f32], a_ne: &[i64; 4], b: &[f32], b_ne: &[i64; 4], c: &mut [f32]) {
+    let k = a_ne[0];
+    let m = a_ne[1];
+    let n = b_ne[1];
+
+    // C = A^T * B means C[j,i] = sum_l(A[l,j] * B[l,i])
+    for i in 0..m {
+        for j in 0..n {
+            let mut sum = 0.0;
+            for l in 0..k {
+                sum += a[(l as usize) * (m as usize) + (i as usize)]
+                    * b[(l as usize) * (n as usize) + (j as usize)];
+            }
+            c[(j as usize) * (m as usize) + (i as usize)] = sum;
+        }
+    }
+}
+
+/// Matrix multiplication for batches: C[i] = A[i] * B[i]
+pub fn matmul_batch(a: &[f32], b: &[f32], c: &mut [f32], m: i64, k: i64, n: i64, batch: usize) {
+    let a_row_size = k;
+    let b_col_size = n;
+    let a_size = m * k;
+    let b_size = k * n;
+    let c_size = m * n;
+
+    for b_idx in 0..batch {
+        let a_start = b_idx * a_size as usize;
+        let b_start = b_idx * b_size as usize;
+        let c_start = b_idx * c_size as usize;
+
+        for i in 0..m {
+            for j in 0..n {
+                let mut sum = 0.0;
+                for l in 0..k {
+                    sum += a[a_start + (i as usize) * (k as usize) + (l as usize)]
+                        * b[b_start + (l as usize) * (n as usize) + (j as usize)];
+                }
+                c[c_start + (i as usize) * (n as usize) + (j as usize)] = sum;
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Softmax implementation
+// ============================================================================
+
+/// Compute softmax along a specific axis
+pub fn softmax_axis(data: &[f32], result: &mut [f32], ne: &[i64; 4], nb: &[usize; 4], axis: i32) {
+    let n_dims = ne.iter().position(|&n| n == 0).unwrap_or(4);
+    let total_elems: i64 = ne[..n_dims].iter().product();
+
+    match axis {
+        0 => {
+            // Softmax along dimension 0
+            let ne0 = ne[0];
+            let rest: i64 = ne[1..n_dims].iter().product();
+            for group in 0..rest {
+                let base = group * ne0;
+                let mut max_val = f32::NEG_INFINITY;
+                for i in 0..ne0 {
+                    max_val = max_val.max(data[base as usize + i as usize]);
+                }
+                let mut sum = 0.0;
+                for i in 0..ne0 {
+                    let exp_val = (data[base as usize + i as usize] - max_val).exp();
+                    result[base as usize + i as usize] = exp_val;
+                    sum += exp_val;
+                }
+                if sum > 0.0 {
+                    let inv_sum = 1.0 / sum;
+                    for i in 0..ne0 {
+                        result[base as usize + i as usize] *= inv_sum;
+                    }
+                }
+            }
+        }
+        _ => {
+            // Generic softmax along other axes
+            let mut dim_size = 1i64;
+            for i in (axis as usize + 1)..n_dims {
+                dim_size *= ne[i];
+            }
+            let stride = dim_size;
+
+            let n_groups: i64 = ne[..axis as usize].iter().product();
+            for g in 0..n_groups {
+                let base = g * stride;
+                let mut max_val = f32::NEG_INFINITY;
+                for i in 0..dim_size {
+                    max_val = max_val.max(data[base as usize + i as usize]);
+                }
+                let mut sum = 0.0;
+                for i in 0..dim_size {
+                    let exp_val = (data[base as usize + i as usize] - max_val).exp();
+                    result[base as usize + i as usize] = exp_val;
+                    sum += exp_val;
+                }
+                if sum > 0.0 {
+                    let inv_sum = 1.0 / sum;
+                    for i in 0..dim_size {
+                        result[base as usize + i as usize] *= inv_sum;
+                    }
+                }
+            }
+        }
     }
 }
 

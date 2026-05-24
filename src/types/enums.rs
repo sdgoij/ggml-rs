@@ -241,6 +241,47 @@ impl Type {
             Type::Q1_0 => "Q1_0",
         }
     }
+
+    /// Convert from ggml_type integer (used in GGUF format)
+    pub fn from_i32(v: i32) -> Option<Type> {
+        match v {
+            0 => Some(Type::F32),
+            1 => Some(Type::F16),
+            2 => Some(Type::Q4_0),
+            3 => Some(Type::Q4_1),
+            6 => Some(Type::Q5_0),
+            7 => Some(Type::Q5_1),
+            8 => Some(Type::Q8_0),
+            9 => Some(Type::Q8_1),
+            10 => Some(Type::Q2_K),
+            11 => Some(Type::Q3_K),
+            12 => Some(Type::Q4_K),
+            13 => Some(Type::Q5_K),
+            14 => Some(Type::Q6_K),
+            15 => Some(Type::Q8_K),
+            16 => Some(Type::IQ2XXS),
+            17 => Some(Type::IQ2XS),
+            18 => Some(Type::IQ3XXS),
+            19 => Some(Type::IQ1S),
+            20 => Some(Type::IQ4NL),
+            21 => Some(Type::IQ3S),
+            22 => Some(Type::IQ2S),
+            23 => Some(Type::IQ4XS),
+            24 => Some(Type::I8),
+            25 => Some(Type::I16),
+            26 => Some(Type::I32),
+            27 => Some(Type::I64),
+            28 => Some(Type::F64),
+            29 => Some(Type::IQ1M),
+            30 => Some(Type::BF16),
+            34 => Some(Type::TQ1_0),
+            35 => Some(Type::TQ2_0),
+            39 => Some(Type::MXFP4),
+            40 => Some(Type::NVFP4),
+            41 => Some(Type::Q1_0),
+            _ => None,
+        }
+    }
 }
 
 // ============================================================================
@@ -732,6 +773,36 @@ impl UnaryOp {
             UnaryOp::Reciprocal => "recipro",
         }
     }
+
+    /// Create a UnaryOp from an integer value
+    pub fn from_usize(v: usize) -> Self {
+        match v {
+            0 => UnaryOp::Absolute,
+            1 => UnaryOp::Sign,
+            2 => UnaryOp::Negate,
+            3 => UnaryOp::Step,
+            4 => UnaryOp::Tanh,
+            5 => UnaryOp::ELU,
+            6 => UnaryOp::ReLU,
+            7 => UnaryOp::Sigmoid,
+            8 => UnaryOp::GELU,
+            9 => UnaryOp::GELUQuick,
+            10 => UnaryOp::SiLU,
+            11 => UnaryOp::HardSwish,
+            12 => UnaryOp::HardSigmoid,
+            13 => UnaryOp::Exp,
+            14 => UnaryOp::ExpM1,
+            15 => UnaryOp::Softplus,
+            16 => UnaryOp::GELUERF,
+            17 => UnaryOp::XIELU,
+            18 => UnaryOp::Floor,
+            19 => UnaryOp::Ceil,
+            20 => UnaryOp::Round,
+            21 => UnaryOp::Trunc,
+            22 => UnaryOp::Reciprocal,
+            _ => UnaryOp::Absolute,
+        }
+    }
 }
 
 // ============================================================================
@@ -759,6 +830,182 @@ impl GLUOp {
             GLUOp::SWIGLUOAI => "swiglu_oai",
             GLUOp::GEGLUERF => "geglu_erf",
             GLUOp::GEGLUQuick => "geglu_quick",
+        }
+    }
+
+    pub fn from_usize(v: usize) -> Self {
+        match v {
+            0 => GLUOp::REGLU,
+            1 => GLUOp::GEGLU,
+            2 => GLUOp::SWIGLU,
+            3 => GLUOp::SWIGLUOAI,
+            4 => GLUOp::GEGLUERF,
+            5 => GLUOp::GEGLUQuick,
+            _ => GLUOp::REGLU,
+        }
+    }
+}
+
+// ============================================================================
+// Binary operations
+// ============================================================================
+
+/// Binary operations for the Add, Sub, Mul, Div ops
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Max,
+    Min,
+    Ge,
+    Le,
+    Eq,
+    Gt,
+    Ne,
+    DivInt,
+    Select,
+    Concat,
+    Repeat,
+    Axes,
+    Swap,
+}
+
+impl BinaryOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            BinaryOp::Add => "add",
+            BinaryOp::Sub => "sub",
+            BinaryOp::Mul => "mul",
+            BinaryOp::Div => "div",
+            BinaryOp::Max => "max",
+            BinaryOp::Min => "min",
+            BinaryOp::Ge => "ge",
+            BinaryOp::Le => "le",
+            BinaryOp::Eq => "eq",
+            BinaryOp::Gt => "gt",
+            BinaryOp::Ne => "ne",
+            BinaryOp::DivInt => "div_int",
+            BinaryOp::Select => "select",
+            BinaryOp::Concat => "concat",
+            BinaryOp::Repeat => "repeat",
+            BinaryOp::Axes => "axes",
+            BinaryOp::Swap => "swap",
+        }
+    }
+
+    pub fn from_usize(v: usize) -> Self {
+        match v {
+            0 => BinaryOp::Add,
+            1 => BinaryOp::Sub,
+            2 => BinaryOp::Mul,
+            3 => BinaryOp::Div,
+            _ => BinaryOp::Add,
+        }
+    }
+}
+
+// ============================================================================
+// Reduction operations
+// ============================================================================
+
+/// Reduction operations for sum, mean, norm, etc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum ReductionOp {
+    Sum,
+    Mean,
+    SumRows,
+    Argmax,
+    CountEqual,
+    Cumsum,
+    Cummax,
+    MeanBack,
+    SumBack,
+    Sgnmask,
+    Softmax,
+    SoftmaxBack,
+}
+
+impl ReductionOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            ReductionOp::Sum => "sum",
+            ReductionOp::Mean => "mean",
+            ReductionOp::SumRows => "sum_rows",
+            ReductionOp::Argmax => "argmax",
+            ReductionOp::CountEqual => "count_equal",
+            ReductionOp::Cumsum => "cumsum",
+            ReductionOp::Cummax => "cummax",
+            ReductionOp::MeanBack => "mean_back",
+            ReductionOp::SumBack => "sum_back",
+            ReductionOp::Sgnmask => "sgnmask",
+            ReductionOp::Softmax => "softmax",
+            ReductionOp::SoftmaxBack => "softmax_back",
+        }
+    }
+
+    pub fn from_usize(v: usize) -> Self {
+        match v {
+            0 => ReductionOp::Sum,
+            1 => ReductionOp::Mean,
+            2 => ReductionOp::SumRows,
+            3 => ReductionOp::Argmax,
+            4 => ReductionOp::CountEqual,
+            5 => ReductionOp::Cumsum,
+            6 => ReductionOp::Cummax,
+            7 => ReductionOp::MeanBack,
+            8 => ReductionOp::SumBack,
+            9 => ReductionOp::Sgnmask,
+            10 => ReductionOp::Softmax,
+            11 => ReductionOp::SoftmaxBack,
+            _ => ReductionOp::Sum,
+        }
+    }
+}
+
+// ============================================================================
+// Normalization operations
+// ============================================================================
+
+/// Normalization operations for norm, rms_norm, layer_norm, etc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum NormalizationOp {
+    Norm,
+    RMSNorm,
+    RMSNormBack,
+    LayerNorm,
+    LayerNormBack,
+    GroupNorm,
+    L2Norm,
+}
+
+impl NormalizationOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            NormalizationOp::Norm => "norm",
+            NormalizationOp::RMSNorm => "rms_norm",
+            NormalizationOp::RMSNormBack => "rms_norm_back",
+            NormalizationOp::LayerNorm => "layer_norm",
+            NormalizationOp::LayerNormBack => "layer_norm_back",
+            NormalizationOp::GroupNorm => "group_norm",
+            NormalizationOp::L2Norm => "l2_norm",
+        }
+    }
+
+    pub fn from_usize(v: usize) -> Self {
+        match v {
+            0 => NormalizationOp::Norm,
+            1 => NormalizationOp::RMSNorm,
+            2 => NormalizationOp::RMSNormBack,
+            3 => NormalizationOp::LayerNorm,
+            4 => NormalizationOp::LayerNormBack,
+            5 => NormalizationOp::GroupNorm,
+            6 => NormalizationOp::L2Norm,
+            _ => NormalizationOp::Norm,
         }
     }
 }

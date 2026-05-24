@@ -12,7 +12,7 @@
 //!
 //! ## Example
 //!
-//! ```rust
+//! ```rust,no_run
 //! use ggml_rs::*;
 //!
 //! // Create a memory context
@@ -33,12 +33,17 @@ mod context;
 pub mod gguf;
 mod graph;
 pub mod ops;
+pub mod quantize;
 mod tensor;
+pub mod threading;
 pub mod types;
 
+#[allow(ambiguous_glob_reexports)]
 pub use backend::*;
+#[allow(ambiguous_glob_reexports)]
 pub use compute::*;
 pub use context::*;
+#[allow(ambiguous_glob_reexports)]
 pub use graph::*;
 pub use ops::*;
 pub use tensor::*;

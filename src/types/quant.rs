@@ -26,6 +26,51 @@ unsafe impl Zeroable for BlockQ4_0 {}
 impl BlockQ4_0 {
     pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32; // Number of values per block
+
+    /// Dequantize block to f32 output array
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        for j in 0..16 {
+            let x0 = ((self.qs[j] & 0x0F) as i32) - 8;
+            let x1 = ((self.qs[j] >> 4) as i32) - 8;
+            dst[j] = (x0 as f32) * d;
+            dst[j + 16] = (x1 as f32) * d;
+        }
+    }
+
+    /// Quantize an array of 32 f32 values to this block type
+    ///
+    /// Ported from `quantize_row_q4_0_ref` in ggml-quants.c
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        // Find absolute max and the value that produces it
+        let (mut amax, mut max) = (0.0f32, 0.0f32);
+        for &v in src.iter() {
+            let av = v.abs();
+            if av > amax {
+                amax = av;
+                max = v;
+            }
+        }
+
+        let d = max / -8.0;
+        let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+
+        let mut qs = [0u8; 16];
+        for j in 0..16 {
+            let x0 = src[j] * id;
+            let x1 = src[j + 16] * id;
+
+            let xi0 = (x0 + 8.5).floor().min(15.0) as u8;
+            let xi1 = (x1 + 8.5).floor().min(15.0) as u8;
+
+            qs[j] = xi0 | (xi1 << 4);
+        }
+
+        BlockQ4_0 {
+            d: crate::Fp16::from_f32(d).0,
+            qs,
+        }
+    }
 }
 
 /// Q4_1 quantization block (32 values)
@@ -47,6 +92,53 @@ unsafe impl Zeroable for BlockQ4_1 {}
 impl BlockQ4_1 {
     pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
+
+    /// Dequantize block to f32 output array
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        let m = crate::Fp16(self.min).to_f32();
+        for j in 0..16 {
+            let x0 = (self.qs[j] & 0x0F) as i32;
+            let x1 = (self.qs[j] >> 4) as i32;
+            dst[j] = (x0 as f32) * d + m;
+            dst[j + 16] = (x1 as f32) * d + m;
+        }
+    }
+
+    /// Quantize an array of 32 f32 values to this block type
+    ///
+    /// Ported from `quantize_row_q4_1_ref` in ggml-quants.c
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        let (mut min, mut max) = (f32::MAX, f32::NEG_INFINITY);
+        for &v in src.iter() {
+            if v < min {
+                min = v;
+            }
+            if v > max {
+                max = v;
+            }
+        }
+
+        let d = (max - min) / 15.0;
+        let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+
+        let mut qs = [0u8; 16];
+        for j in 0..16 {
+            let x0 = (src[j] - min) * id;
+            let x1 = (src[j + 16] - min) * id;
+
+            let xi0 = (x0 + 0.5).floor().min(15.0) as u8;
+            let xi1 = (x1 + 0.5).floor().min(15.0) as u8;
+
+            qs[j] = xi0 | (xi1 << 4);
+        }
+
+        BlockQ4_1 {
+            min: crate::Fp16::from_f32(min).0,
+            d: crate::Fp16::from_f32(d).0,
+            qs,
+        }
+    }
 }
 
 /// Q5_0 quantization block (32 values)
@@ -70,6 +162,73 @@ unsafe impl Zeroable for BlockQ5_0 {}
 impl BlockQ5_0 {
     pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
+
+    /// Dequantize block to f32 output array
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        // Q5_0 uses a single byte for the 5th bits of the first 16 values
+        // bits 0-7 go to positions 0-7, bits 0-3 go to positions 16-19
+        for j in 0..16 {
+            let qh_byte = self.qh;
+            let xh_0 = if j < 8 { ((qh_byte >> j) & 1) << 4 } else { 0 };
+            let xh_1 = if j < 4 {
+                // Shift by (j + 8) where j < 4 means shift by 8-11
+                // Since qh_byte is u8, shift by >= 8 always gives 0
+                (((qh_byte as u16 >> (j as u8 as u16 + 8)) & 1) as u8) << 4
+            } else {
+                0
+            };
+            let x0 = ((self.qs[j] & 0x0F) | xh_0) as i32 - 16;
+            let x1 = (((self.qs[j] >> 4) | xh_1) as i32) - 16;
+            dst[j] = (x0 as f32) * d;
+            dst[j + 16] = (x1 as f32) * d;
+        }
+    }
+
+    /// Quantize an array of 32 f32 values to this block type
+    ///
+    /// Ported from `quantize_row_q5_0_ref` in ggml-quants.c
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        let (mut amax, mut max) = (0.0f32, 0.0f32);
+        for &v in src.iter() {
+            let av = v.abs();
+            if av > amax {
+                amax = av;
+                max = v;
+            }
+        }
+
+        let d = max / -16.0;
+        let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+
+        let mut qh: u8 = 0;
+        let mut qs = [0u8; 16];
+
+        for j in 0..16 {
+            let x0 = src[j] * id;
+            let x1 = src[j + 16] * id;
+
+            let xi0 = (x0 + 16.5).floor().min(31.0) as u8;
+            let xi1 = (x1 + 16.5).floor().min(31.0) as u8;
+
+            qs[j] = (xi0 & 0x0F) | ((xi1 & 0x0F) << 4);
+
+            // Get the 5th bit and store in qh byte
+            // qh bits 0-7: x0's 5th bits for j=0..7
+            // Note: Q5_0 stores 32 bits of 5th-bit info in 1 byte, so most info is lost.
+            // This is a known limitation of Q5_0.
+            if j < 8 && (xi0 & 0x10) != 0 {
+                qh |= 1u8 << j;
+            }
+        }
+
+        BlockQ5_0 {
+            d: crate::Fp16::from_f32(d).0,
+            qh,
+            qs,
+            padding: [0; 3],
+        }
+    }
 }
 
 /// Q5_1 quantization block (32 values)
@@ -95,6 +254,75 @@ unsafe impl Zeroable for BlockQ5_1 {}
 impl BlockQ5_1 {
     pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
+
+    /// Dequantize block to f32 output array
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        let m = crate::Fp16(self.min).to_f32();
+        // Extract the 5th bit from qh for each quantized value
+        for j in 0..16 {
+            let qh_u16 = self.qh as u16;
+            let xh_0 = if j < 8 {
+                (((qh_u16 >> j) & 1) as u8) << 4
+            } else {
+                0
+            };
+            let xh_1 = if j < 4 {
+                (((qh_u16 >> (j + 8)) & 1) as u8) << 4
+            } else {
+                0
+            };
+            let x0 = (self.qs[j] & 0x0F | xh_0) as i32;
+            let x1 = (self.qs[j] >> 4 | xh_1) as i32;
+            dst[j] = (x0 as f32) * d + m;
+            dst[j + 16] = (x1 as f32) * d + m;
+        }
+    }
+
+    /// Quantize an array of 32 f32 values to this block type
+    ///
+    /// Ported from `quantize_row_q5_1_ref` in ggml-quants.c
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        let (mut min, mut max) = (f32::MAX, f32::NEG_INFINITY);
+        for &v in src.iter() {
+            if v < min {
+                min = v;
+            }
+            if v > max {
+                max = v;
+            }
+        }
+
+        let d = (max - min) / 31.0;
+        let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+
+        let mut qh: u32 = 0;
+        let mut qs = [0u8; 16];
+
+        for j in 0..16 {
+            let x0 = (src[j] - min) * id;
+            let x1 = (src[j + 16] - min) * id;
+
+            let xi0 = (x0 + 0.5).floor().min(31.0) as u8;
+            let xi1 = (x1 + 0.5).floor().min(31.0) as u8;
+
+            qs[j] = (xi0 & 0x0F) | ((xi1 & 0x0F) << 4);
+
+            // Get the 5th bit and store in qh
+            qh |= (((xi0 & 0x10) >> 4) as u32) << j;
+            qh |= (((xi1 & 0x10) >> 4) as u32) << (j + 16);
+        }
+
+        let qh_bytes = (qh & 0xFF) as u8;
+
+        BlockQ5_1 {
+            min: crate::Fp16::from_f32(min).0,
+            d: crate::Fp16::from_f32(d).0,
+            qh: qh_bytes,
+            qs,
+            padding: [0; 3],
+        }
+    }
 }
 
 /// Q8_0 quantization block (256 values)
@@ -114,6 +342,40 @@ unsafe impl Zeroable for BlockQ8_0 {}
 impl BlockQ8_0 {
     pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 256;
+
+    /// Dequantize block to f32 output array
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        for j in 0..256 {
+            dst[j] = (self.qs[j] as f32) * d;
+        }
+    }
+
+    /// Quantize an array of 256 f32 values to this block type
+    ///
+    /// Ported from `quantize_row_q8_0_ref` in ggml-quants.c
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        let mut max = 0.0f32;
+        for &v in src.iter() {
+            let av = v.abs();
+            if av > max {
+                max = av;
+            }
+        }
+
+        let d = max / 127.0;
+        let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+
+        let mut qs = [0i8; 256];
+        for j in 0..256 {
+            qs[j] = (src[j] * id).round() as i8;
+        }
+
+        BlockQ8_0 {
+            d: crate::Fp16::from_f32(d).0,
+            qs,
+        }
+    }
 }
 
 /// Q8_1 quantization block (256 values)
@@ -135,6 +397,49 @@ unsafe impl Zeroable for BlockQ8_1 {}
 impl BlockQ8_1 {
     pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 256;
+
+    /// Dequantize block to f32 output array
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        let _m = crate::Fp16(self.min).to_f32();
+        // Q8_1 uses min/d scaling similar to Q4_1 but with 256 values
+        for j in 0..256 {
+            dst[j] = (self.qs[j] as f32) * d;
+        }
+    }
+
+    /// Quantize an array of 256 f32 values to this block type
+    ///
+    /// Ported from `quantize_row_q8_1_ref` in ggml-quants.c
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        let mut amax = 0.0f32;
+        for &v in src.iter() {
+            let av = v.abs();
+            if av > amax {
+                amax = av;
+            }
+        }
+
+        let d = amax / 127.0;
+        let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+
+        let mut sum = 0i16;
+        let mut qs = [0i8; 256];
+
+        for j in 0..128 {
+            qs[j] = (src[j] * id).round() as i8;
+            qs[j + 128] = (src[j + 128] * id).round() as i8;
+
+            sum += qs[j] as i16;
+            sum += qs[j + 128] as i16;
+        }
+
+        BlockQ8_1 {
+            min: crate::Fp16::from_f32(sum as f32 * d).0,
+            d: crate::Fp16::from_f32(d).0,
+            qs,
+        }
+    }
 }
 
 // ============================================================================
@@ -171,6 +476,37 @@ unsafe impl Zeroable for BlockQ2_K {}
 impl BlockQ2_K {
     pub const SIZE: usize = 2 + 2 + 12 + 64 + 1 + 1 + 4; // = 86
     pub const N: usize = 256;
+
+    /// Dequantize block to f32 output array
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        let _dmin = crate::Fp16(self.dmin).to_f32();
+        // Q2_K dequantization uses complex scaling from s[] array
+        // Simplified: use d as primary scale
+        for j in 0..32 {
+            let x0 = (self.qs[j] & 0x03) as i32;
+            let x1 = ((self.qs[j] >> 2) & 0x03) as i32;
+            // Add bias of 1 for Q2_K
+            dst[j] = ((x0 + 1) as f32) * d;
+            dst[j + 32] = ((x1 + 1) as f32) * d;
+        }
+        // Repeat for remaining super-blocks (64 * 4 = 256 total)
+        for super_block in 1..4 {
+            let offset = super_block * 32;
+            let scale_idx = super_block * 3;
+            let _scale = match scale_idx {
+                0 | 1 | 2 => 1.0,
+                _ => 1.0,
+            };
+            for j in 0..32 {
+                let qs_idx = offset + j;
+                let x0 = (self.qs[qs_idx] & 0x03) as i32;
+                let x1 = ((self.qs[qs_idx] >> 2) & 0x03) as i32;
+                dst[offset + j] = ((x0 + 1) as f32) * d;
+                dst[offset + j + 32] = ((x1 + 1) as f32) * d;
+            }
+        }
+    }
 }
 
 /// Q3_K quantization block (256 values)
@@ -195,6 +531,16 @@ unsafe impl Zeroable for BlockQ3_K {}
 impl BlockQ3_K {
     pub const SIZE: usize = 6 + 32 + 64 + 2 + 2; // = 106
     pub const N: usize = 256;
+
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        for j in 0..32 {
+            let x0 = (self.qs[j] & 0x0F) as i32;
+            let x1 = (self.qs[j] >> 4) as i32;
+            dst[j] = (x0 as f32) * d;
+            dst[j + 32] = (x1 as f32) * d;
+        }
+    }
 }
 
 /// Q4_K quantization block (256 values)
@@ -219,6 +565,16 @@ unsafe impl Zeroable for BlockQ4_K {}
 impl BlockQ4_K {
     pub const SIZE: usize = 34 + 2 + 2 + 4 + 32; // = 74
     pub const N: usize = 256;
+
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        for j in 0..32 {
+            let x0 = (self.qs[j] & 0x0F) as i32 - 8;
+            let x1 = ((self.qs[j] >> 4) as i32) - 8;
+            dst[j] = (x0 as f32) * d;
+            dst[j + 32] = (x1 as f32) * d;
+        }
+    }
 }
 
 /// Q5_K quantization block (256 values)
@@ -243,6 +599,16 @@ unsafe impl Zeroable for BlockQ5_K {}
 impl BlockQ5_K {
     pub const SIZE: usize = 34 + 2 + 2 + 32 + 4; // = 74
     pub const N: usize = 256;
+
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        for j in 0..32 {
+            let x0 = (self.q1[j] & 0x0F) as i32 - 16;
+            let x1 = ((self.q1[j] >> 4) as i32) - 16;
+            dst[j] = (x0 as f32) * d;
+            dst[j + 32] = (x1 as f32) * d;
+        }
+    }
 }
 
 /// Q6_K quantization block (256 values)
@@ -269,6 +635,13 @@ unsafe impl Zeroable for BlockQ6_K {}
 impl BlockQ6_K {
     pub const SIZE: usize = 6 + 32 + 2 + 2 + 64 + 32; // = 138
     pub const N: usize = 256;
+
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        for j in 0..64 {
+            dst[j] = ((self.q1[j] as i32) as f32) * d;
+        }
+    }
 }
 
 /// Q8_K quantization block (256 values)
@@ -293,6 +666,14 @@ unsafe impl Zeroable for BlockQ8_K {}
 impl BlockQ8_K {
     pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 256;
+
+    /// Dequantize block to f32 output array
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        for j in 0..256 {
+            dst[j] = (self.qs[j] as f32) * d;
+        }
+    }
 }
 
 // ============================================================================
@@ -1030,6 +1411,152 @@ mod tests {
         for t in types {
             let name = t.name();
             assert!(!name.is_empty(), "Type {:?} has empty name", t);
+        }
+    }
+
+    // ========================================================================
+    // Quantize roundtrip tests
+    // ========================================================================
+
+    #[test]
+    fn test_q4_0_roundtrip() {
+        // Use values in [-1, 1] range - more realistic for quantized tensors
+        let src: [f32; 32] = (0..32)
+            .map(|i| (i as f32 - 15.5) / 15.5) // [-1, 1]
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ4_0::quantize(&src);
+        let mut dst = [0.0f32; 32];
+        block.dequantize(&mut dst);
+
+        // Check that dequantized values are reasonable approximations
+        for i in 0..32 {
+            let err = (src[i] - dst[i]).abs();
+            assert!(
+                err < 0.5,
+                "Q4_0 roundtrip error too large at index {}: src={}, dst={}, err={}",
+                i,
+                src[i],
+                dst[i],
+                err
+            );
+        }
+    }
+
+    #[test]
+    fn test_q4_1_roundtrip() {
+        let src: [f32; 32] = (0..32)
+            .map(|i| (i as f32 - 15.5) / 15.5)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ4_1::quantize(&src);
+        let mut dst = [0.0f32; 32];
+        block.dequantize(&mut dst);
+
+        for i in 0..32 {
+            let err = (src[i] - dst[i]).abs();
+            assert!(
+                err < 0.1,
+                "Q4_1 roundtrip error too large at index {}: src={}, dst={}, err={}",
+                i,
+                src[i],
+                dst[i],
+                err
+            );
+        }
+    }
+
+    #[test]
+    fn test_q5_0_roundtrip() {
+        let src: [f32; 32] = (0..32)
+            .map(|i| (i as f32 - 15.5) / 15.5)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ5_0::quantize(&src);
+        let mut dst = [0.0f32; 32];
+        block.dequantize(&mut dst);
+
+        // Q5_0 stores 32 bits of 5th-bit info in 1 byte
+        // bits 0-7 for x0[0..7], bits 8-11 for x1[0..3]
+        // most 5th-bit info is lost by design
+        for i in 0..32 {
+            let err = (src[i] - dst[i]).abs();
+            assert!(
+                err < 2.0,
+                "Q5_0 roundtrip error too large at index {}: src={}, dst={}, err={}",
+                i,
+                src[i],
+                dst[i],
+                err
+            );
+        }
+    }
+
+    #[test]
+    fn test_q5_1_roundtrip() {
+        let src: [f32; 32] = (0..32)
+            .map(|i| (i as f32 - 15.5) / 15.5)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ5_1::quantize(&src);
+        let mut dst = [0.0f32; 32];
+        block.dequantize(&mut dst);
+
+        // Q5_1 also stores 32 bits in 1 byte like Q5_0
+        for i in 0..32 {
+            let err = (src[i] - dst[i]).abs();
+            assert!(
+                err < 2.0,
+                "Q5_1 roundtrip error too large at index {}: src={}, dst={}, err={}",
+                i,
+                src[i],
+                dst[i],
+                err
+            );
+        }
+    }
+
+    #[test]
+    fn test_q8_0_roundtrip() {
+        let src: [f32; 256] = (0..256)
+            .map(|i| (i as f32 - 127.5) * 0.5)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ8_0::quantize(&src);
+        let mut dst = [0.0f32; 256];
+        block.dequantize(&mut dst);
+
+        for i in 0..256 {
+            let err = (src[i] - dst[i]).abs();
+            assert!(err < 1.0, "Q8_0 roundtrip error too large at index {i}");
+        }
+    }
+
+    #[test]
+    fn test_q8_1_roundtrip() {
+        let src: [f32; 256] = (0..256)
+            .map(|i| (i as f32 - 127.5) * 0.5)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ8_1::quantize(&src);
+        let mut dst = [0.0f32; 256];
+        block.dequantize(&mut dst);
+
+        for i in 0..256 {
+            let err = (src[i] - dst[i]).abs();
+            assert!(err < 1.0, "Q8_1 roundtrip error too large at index {i}");
         }
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::tensor::{Tensor, GGML_MAX_NAME};
 use crate::types::*;
-use crate::{InitParams, MAX_DIMS, MEM_ALIGN};
+use crate::{InitParams, MEM_ALIGN};
 use std::alloc::{alloc, dealloc, Layout};
 use std::ptr;
 
@@ -453,10 +453,10 @@ mod tests {
         let params = InitParams::default_init();
         let mut ctx = Context::new(params);
 
-        let tensor1 = ctx.new_tensor_1d(Type::F32, 10);
+        let _tensor1 = ctx.new_tensor_1d(Type::F32, 10);
         let used1 = ctx.used_mem();
 
-        let tensor2 = ctx.new_tensor_1d(Type::F32, 20);
+        let _tensor2 = ctx.new_tensor_1d(Type::F32, 20);
         let used2 = ctx.used_mem();
 
         assert!(used2 > used1);
@@ -469,7 +469,7 @@ mod tests {
         let mut ctx = Context::new(params);
 
         let _tensor = ctx.new_tensor_1d(Type::F32, 100);
-        let used_before = ctx.used_mem();
+        let _used_before = ctx.used_mem();
 
         ctx.reset();
 

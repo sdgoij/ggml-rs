@@ -322,6 +322,89 @@ impl Tensor {
     pub fn data_ptr_mut(&mut self) -> *mut std::ffi::c_void {
         self.data
     }
+
+    // ========================================================================
+    // Source tensor management
+    // ========================================================================
+
+    /// Set a source tensor by index
+    pub fn set_src(&mut self, idx: usize, tensor: &mut Tensor) {
+        if idx < MAX_SRC {
+            self.src[idx] = tensor as *mut Tensor as *mut std::ffi::c_void;
+        }
+    }
+
+    /// Get a source tensor by index (raw pointer)
+    pub fn get_src(&self, idx: usize) -> *mut std::ffi::c_void {
+        if idx < MAX_SRC {
+            self.src[idx]
+        } else {
+            std::ptr::null_mut()
+        }
+    }
+
+    /// Set gradient tensor
+    pub fn set_grad(&mut self, grad: *mut std::ffi::c_void) {
+        self.grad = grad;
+    }
+
+    /// Set previous (backprop) tensor
+    pub fn set_prev(&mut self, prev: *mut std::ffi::c_void) {
+        self.prev = prev;
+    }
+
+    /// Set tensor as input
+    pub fn set_input(&mut self) {
+        self.flags |= TensorFlags::INPUT.bits() as i32;
+    }
+
+    /// Set tensor as output
+    pub fn set_output(&mut self) {
+        self.flags |= TensorFlags::OUTPUT.bits() as i32;
+    }
+
+    /// Set tensor as parameter
+    pub fn set_param(&mut self) {
+        self.flags |= TensorFlags::PARAM.bits() as i32;
+    }
+
+    /// Set tensor as loss
+    pub fn set_loss(&mut self) {
+        self.flags |= TensorFlags::LOSS.bits() as i32;
+    }
+
+    /// Set tensor as compute
+    pub fn set_compute(&mut self) {
+        self.flags |= TensorFlags::COMPUTE.bits() as i32;
+    }
+
+    /// Check if tensor has input flag
+    pub fn is_input(&self) -> bool {
+        self.flags & TensorFlags::INPUT.bits() as i32 != 0
+    }
+
+    /// Check if tensor has output flag
+    pub fn is_output(&self) -> bool {
+        self.flags & TensorFlags::OUTPUT.bits() as i32 != 0
+    }
+
+    /// Check if tensor has param flag
+    pub fn is_param(&self) -> bool {
+        self.flags & TensorFlags::PARAM.bits() as i32 != 0
+    }
+
+    /// Check if tensor has loss flag
+    pub fn is_loss(&self) -> bool {
+        self.flags & TensorFlags::LOSS.bits() as i32 != 0
+    }
+
+    /// Set tensor name
+    pub fn set_name(&mut self, name: &str) {
+        self.name = [0u8; GGML_MAX_NAME];
+        let name_bytes = name.as_bytes();
+        let len = name_bytes.len().min(GGML_MAX_NAME - 1);
+        self.name[..len].copy_from_slice(&name_bytes[..len]);
+    }
 }
 
 impl Clone for Tensor {

@@ -1,20 +1,20 @@
 //! Backend abstraction for compute devices
 
+pub mod cpu;
+
 use crate::tensor::Tensor;
+#[allow(unused_imports)]
 use crate::types::*;
-use crate::Status;
 use std::ffi::c_void;
 
 // ============================================================================
 // FFI bindings for ggml C++ library
 // ============================================================================
-// FFI bindings for ggml C++ library
-// ============================================================================
 
-/// Extern functions for the CPU backend
 #[cfg(feature = "cpu")]
 extern "C" {
     fn ggml_backend_cpu_init() -> *mut c_void;
+    #[allow(dead_code)]
     fn ggml_backend_cpu_set_n_threads(backend: *mut c_void, n_threads: i32);
 }
 
@@ -105,6 +105,7 @@ pub struct DeviceProps {
 
 /// Backend (compute device)
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct Backend {
     /// Backend type
     backend_type: BackendType,
@@ -113,6 +114,7 @@ pub struct Backend {
     device_ptr: *mut c_void,
 
     /// Whether this backend is linked to C++ ggml library
+    #[allow(dead_code)]
     is_native: bool,
 
     /// Name
@@ -476,7 +478,7 @@ pub fn backend_buffer_usage(buffer: &BackendBuffer) -> BufferUsage {
 }
 
 /// Backend buffer set usage
-pub fn backend_buffer_set_usage(buffer: &mut BackendBuffer, usage: BufferUsage) {
+pub fn backend_buffer_set_usage(_buffer: &mut BackendBuffer, _usage: BufferUsage) {
     // TODO: Implement
 }
 
