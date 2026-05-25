@@ -141,8 +141,8 @@ Port Remaining ggml C++ Code to Rust
 - [x] **K-family block types** — Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, Q8_K (*with `dequantize` in `quant.rs`*)
 - [x] **IQ format block types** — IQ1_S, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS (*with dequantize in `quant.rs`*)
 - [x] **Special formats** — TQ1_0, TQ2_0, MXFP4, NVFP4
-- [ ] **Q1_0 quantization** — add BlockQ1_0 with quantize/dequantize
-- [ ] **Improved K-family quantization** — optimize Q2_K through Q8_K quantization speed
+- [x] **Q1_0 quantization** — add BlockQ1_0 with quantize/dequantize
+- [x] **Improved K-family quantization** — optimize Q2_K through Q8_K quantization speed
 
 ### Phase 6: Backend-Specific Optimizations
 

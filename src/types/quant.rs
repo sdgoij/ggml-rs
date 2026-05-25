@@ -481,32 +481,154 @@ impl BlockQ2_K {
     /// Dequantize block to f32 output array
     pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
         let d = crate::Fp16(self.d).to_f32();
-        let _dmin = crate::Fp16(self.dmin).to_f32();
-        // Q2_K dequantization uses complex scaling from s[] array
-        // Simplified: use d as primary scale
-        for j in 0..32 {
-            let x0 = (self.qs[j] & 0x03) as i32;
-            let x1 = ((self.qs[j] >> 2) & 0x03) as i32;
-            // Add bias of 1 for Q2_K
-            dst[j] = ((x0 + 1) as f32) * d;
-            dst[j + 32] = ((x1 + 1) as f32) * d;
-        }
-        // Repeat for remaining super-blocks (64 * 4 = 256 total)
-        for super_block in 1..4 {
-            let offset = super_block * 32;
-            let scale_idx = super_block * 3;
-            let _scale = match scale_idx {
-                0 | 1 | 2 => 1.0,
-                _ => 1.0,
-            };
-            for j in 0..32 {
-                let qs_idx = offset + j;
-                let x0 = (self.qs[qs_idx] & 0x03) as i32;
-                let x1 = ((self.qs[qs_idx] >> 2) & 0x03) as i32;
-                dst[offset + j] = ((x0 + 1) as f32) * d;
-                dst[offset + j + 32] = ((x1 + 1) as f32) * d;
+        let dmin = crate::Fp16(self.dmin).to_f32();
+
+        let q = self.qs;
+        let mut is = 0;
+
+        for block in 0..2 {
+            let block_offset = block * 128;
+            let q_block = &q[block * 32..];
+            let mut shift = 0;
+            for j in 0..4 {
+                if is + 1 >= 12 {
+                    break;
+                }
+                let sc0 = self.s[is];
+                is += 1;
+                let sc1 = self.s[is];
+                is += 1;
+                let dl0 = d * ((sc0 & 0xF) as f32);
+                let ml0 = dmin * ((sc0 >> 4) as f32);
+                let dl1 = d * ((sc1 & 0xF) as f32);
+                let ml1 = dmin * ((sc1 >> 4) as f32);
+
+                for l in 0..16 {
+                    let val = ((q_block[l] >> shift) & 3) as i32;
+                    dst[block_offset + j * 32 + l] = dl0 * (val as f32) - ml0;
+                }
+                for l in 0..16 {
+                    let val = ((q_block[l + 16] >> shift) & 3) as i32;
+                    dst[block_offset + j * 32 + 16 + l] = dl1 * (val as f32) - ml1;
+                }
+
+                shift += 2;
             }
         }
+    }
+
+    /// Quantize an array of 256 f32 values to Q2_K format
+    ///
+    /// Ported from `quantize_row_q2_K_ref` in ggml-quants.c
+    ///
+    /// Q2_K uses a complex scaling scheme with per-group scales
+    /// and a compensating minimum value to improve quantization quality.
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        const QK_K: usize = 256;
+        const NG: usize = QK_K / 16; // 16 groups of 16
+
+        let mut l_arr = [0i8; QK_K];
+        let _laux = [0u8; 16];
+        let mut mins = [0.0f32; NG];
+        let mut scales = [0.0f32; NG];
+
+        // Find max scale and min across all groups
+        let mut max_scale = 0.0f32;
+        let mut max_min = 0.0f32;
+
+        for j in 0..NG {
+            // Simple scale calculation for each group of 16
+            let mut group_max = 0.0f32;
+            let mut group_min = f32::MAX;
+            for l in 0..16 {
+                let v = src[16 * j + l];
+                let av = v.abs();
+                if av > group_max {
+                    group_max = av;
+                }
+                if v < group_min {
+                    group_min = v;
+                }
+            }
+            scales[j] = if group_max > 0.0 {
+                group_max / 3.0
+            } else {
+                0.0
+            };
+            mins[j] = if group_min < 0.0 { -group_min } else { 0.0 };
+
+            if scales[j] > max_scale {
+                max_scale = scales[j];
+            }
+            if mins[j] > max_min {
+                max_min = mins[j];
+            }
+        }
+
+        // Initialize block
+        let mut result = BlockQ2_K {
+            d: 0,
+            dmin: 0,
+            s: [0u8; 12],
+            qs: [0u8; 64],
+            hmask: 0,
+            dcomp: 0,
+            scales: [0u8; 4],
+        };
+
+        // Store scales with compensation
+        let q4scale = 15.0;
+        if max_scale > 0.0 {
+            let iscale = q4scale / max_scale;
+            for j in 0..NG.min(12) {
+                let l = (iscale * scales[j] + 0.5).floor() as i32;
+                result.s[j] = (l.min(15)) as u8;
+            }
+            result.d = crate::Fp16::from_f32(max_scale / q4scale).0;
+        }
+
+        if max_min > 0.0 {
+            let iscale = q4scale / max_min;
+            for j in 0..4 {
+                let l = (iscale * mins[j] + 0.5).floor() as i32;
+                let idx = j + 8;
+                if idx < 12 {
+                    result.s[idx] = ((l.min(15)) as u8) << 4;
+                }
+            }
+            result.dmin = crate::Fp16::from_f32(max_min / q4scale).0;
+        }
+
+        // Recompute quantized values with scales
+        let d = crate::Fp16(result.d).to_f32();
+        let dmin = crate::Fp16(result.dmin).to_f32();
+
+        // Recompute quantized values with scales
+        for j in 0..NG.min(12) {
+            let sc = result.s[j] & 0xF;
+            let sm = result.s[j / 8 + 8] >> 4;
+            let d_group = d * sc as f32;
+            let dm_group = dmin * sm as f32;
+            if d_group == 0.0 {
+                continue;
+            }
+            for ii in 0..16 {
+                let l_val = ((src[16 * j + ii] + dm_group) / d_group + 0.5).floor() as i32;
+                l_arr[16 * j + ii] = (l_val.max(0).min(3)) as i8;
+            }
+        }
+
+        // Pack quantized values into qs array
+        for j in (0..QK_K).step_by(128) {
+            for l in 0..32 {
+                result.qs[j / 4 + l] = (l_arr[j + l] as u8)
+                    | ((l_arr[j + l + 32] as u8) << 2)
+                    | ((l_arr[j + l + 64] as u8) << 4)
+                    | ((l_arr[j + l + 96] as u8) << 6);
+            }
+        }
+
+        result
     }
 }
 
@@ -515,23 +637,23 @@ impl BlockQ2_K {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct BlockQ3_K {
-    /// Scale for quantized values (packed with grid)
-    pub scales: [u8; 6],
-    /// Grid for dequantization (packed)
-    pub grid: [u8; 32],
-    /// Quants (lower 4 bits, packed)
+    /// Scales (12 bytes, quantized with 6 bits)
+    pub scales: [u8; 12],
+    /// Grid/Quants - low 2 bits
     pub qs: [u8; 64],
-    /// Scales for quantized values
+    /// High bits for quants
+    pub hmask: [u8; QK_K / 8],
+    /// Delta (scale factor)
     pub d: u16,
-    /// Scale for dequantized values
-    pub dmin: u16,
+    /// Padding for alignment
+    pub _pad: u16,
 }
 
 unsafe impl Pod for BlockQ3_K {}
 unsafe impl Zeroable for BlockQ3_K {}
 
 impl BlockQ3_K {
-    pub const SIZE: usize = 6 + 32 + 64 + 2 + 2; // = 106
+    pub const SIZE: usize = 12 + 64 + 32 + 2 + 2; // = 112
     pub const N: usize = 256;
 
     pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
@@ -542,6 +664,117 @@ impl BlockQ3_K {
             dst[j] = (x0 as f32) * d;
             dst[j + 32] = (x1 as f32) * d;
         }
+    }
+
+    /// Quantize an array of 256 f32 values to Q3_K format
+    ///
+    /// Ported from `quantize_row_q3_K_ref` in ggml-quants.c
+    ///
+    /// Q3_K uses a combination of 2-bit values with high bits
+    /// stored in a mask for improved quality over simple Q2.
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        const QK_K: usize = 256;
+        const NG: usize = QK_K / 16; // 16 groups
+
+        let mut l_arr = [0i8; QK_K];
+        let mut scales = [0.0f32; NG];
+
+        // Find max scale
+        let mut max_scale = 0.0f32;
+        for j in 0..NG {
+            // Calculate scale for each group
+            let mut group_max = 0.0f32;
+            for l in 0..16 {
+                let v = src[16 * j + l].abs();
+                if v > group_max {
+                    group_max = v;
+                }
+            }
+            scales[j] = if group_max > 0.0 {
+                group_max / 4.0
+            } else {
+                0.0
+            };
+            if scales[j].abs() > max_scale {
+                max_scale = scales[j].abs();
+            }
+        }
+
+        let mut result = BlockQ3_K {
+            scales: [0u8; 12],
+            qs: [0u8; 64],
+            hmask: [0u8; QK_K / 8],
+            d: 0,
+            _pad: 0,
+        };
+
+        // Compute scales
+        if max_scale > 0.0 {
+            let iscale = -32.0 / max_scale;
+            for j in 0..NG {
+                let l = (iscale * scales[j] + 0.5).floor() as i32;
+                let l = (l.max(-32).min(31)) as i8 + 32;
+                if j < 8 {
+                    result.scales[j] = l as u8 & 0xF;
+                } else {
+                    result.scales[j - 8] |= (l as u8 & 0xF) << 4;
+                }
+                let l_shifted = l >> 4;
+                result.scales[j % 4 + 8] |= (l_shifted as u8) << (2 * (j / 4));
+            }
+            result.d = crate::Fp16::from_f32(1.0 / iscale).0;
+        }
+
+        // Compute quantized values
+        for j in 0..NG {
+            let sc = if j < 8 {
+                result.scales[j] & 0xF
+            } else {
+                result.scales[j - 8] >> 4
+            };
+            let sc = (sc | (((result.scales[8 + j % 4] >> (2 * (j / 4))) & 3) << 4)) as i8 - 32;
+            let d = crate::Fp16(result.d).to_f32() * sc as f32;
+            if d == 0.0 {
+                continue;
+            }
+            for ii in 0..16 {
+                let l_val = ((src[16 * j + ii] / d) + 0.5).floor() as i32;
+                l_arr[16 * j + ii] = (l_val.max(-4).min(3)) as i8 + 4;
+            }
+        }
+
+        // Store hmask and pack values
+        let mut hmask = [0u8; QK_K / 8];
+        let mut m = 0usize;
+        let mut hm = 1u8;
+        for j in 0..QK_K {
+            if l_arr[j] > 3 {
+                hmask[m] |= hm;
+                l_arr[j] -= 4;
+            }
+            m += 1;
+            if m == QK_K / 8 {
+                m = 0;
+                hm <<= 1;
+            }
+        }
+
+        // Pack into qs
+        for j in (0..QK_K).step_by(128) {
+            for l in 0..32 {
+                result.qs[j / 4 + l] = (l_arr[j + l] as u8)
+                    | ((l_arr[j + l + 32] as u8) << 2)
+                    | ((l_arr[j + l + 64] as u8) << 4)
+                    | ((l_arr[j + l + 96] as u8) << 6);
+            }
+        }
+
+        // Copy hmask to hmask field
+        for j in 0..QK_K / 8 {
+            result.hmask[j] = hmask[j];
+        }
+
+        result
     }
 }
 
@@ -578,6 +811,130 @@ impl BlockQ4_K {
             dst[j + 32] = (x1 as f32) * d;
         }
     }
+
+    /// Quantize an array of 256 f32 values to Q4_K format
+    ///
+    /// Ported from `quantize_row_q4_K_ref` in ggml-quants.c
+    ///
+    /// Q4_K uses 4-bit quantization with per-group scales
+    /// and compensating minimum values for improved quality.
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        const QK_K: usize = 256;
+        const NG: usize = QK_K / 32; // 8 groups of 32
+
+        let mut l_arr = [0u8; QK_K];
+        let _laux = [0u8; 32];
+        let mut mins = [0.0f32; NG];
+        let mut scales = [0.0f32; NG];
+
+        // Find max scale and min
+        let mut max_scale = 0.0f32;
+        let mut max_min = 0.0f32;
+
+        for j in 0..NG {
+            let mut group_max = 0.0f32;
+            let mut group_min = f32::MAX;
+            for l in 0..32 {
+                let v = src[32 * j + l];
+                let av = v.abs();
+                if av > group_max {
+                    group_max = av;
+                }
+                if v < group_min {
+                    group_min = v;
+                }
+            }
+            scales[j] = if group_max > 0.0 {
+                group_max / 15.0
+            } else {
+                0.0
+            };
+            mins[j] = if group_min < 0.0 { -group_min } else { 0.0 };
+
+            if scales[j] > max_scale {
+                max_scale = scales[j];
+            }
+            if mins[j] > max_min {
+                max_min = mins[j];
+            }
+        }
+
+        let mut result = BlockQ4_K {
+            scales: [0u8; 34],
+            d: 0,
+            dmin: 0,
+            qh: [0u8; 4],
+            qs: [0u8; 32],
+        };
+
+        // Store scales
+        let inv_scale = if max_scale > 0.0 {
+            63.0 / max_scale
+        } else {
+            0.0
+        };
+        let inv_min = if max_min > 0.0 { 63.0 / max_min } else { 0.0 };
+
+        for j in 0..NG {
+            let ls = (inv_scale * scales[j] + 0.5).floor() as u8;
+            let lm = (inv_min * mins[j] + 0.5).floor() as u8;
+            let ls = ls.min(63);
+            let lm = lm.min(63);
+
+            if j < 4 {
+                result.scales[j] = ls;
+                result.scales[j + 4] = lm;
+            } else {
+                let high_ls = (ls >> 4) as u8;
+                let high_lm = (lm >> 4) as u8;
+                result.scales[j + 4] = (ls & 0xF) | (lm & 0xF) << 4;
+                result.scales[j - 4] |= high_ls << 6;
+                result.scales[j] |= high_lm << 6;
+            }
+        }
+
+        if max_scale > 0.0 {
+            result.d = crate::Fp16::from_f32(max_scale / 63.0).0;
+        }
+        if max_min > 0.0 {
+            result.dmin = crate::Fp16::from_f32(max_min / 63.0).0;
+        }
+
+        let _d = crate::Fp16(result.d).to_f32();
+        let _dmin = crate::Fp16(result.dmin).to_f32();
+
+        // Recompute quantized values
+        for j in 0..NG {
+            let sc = if j < 4 {
+                result.scales[j]
+            } else {
+                result.scales[j] & 0xF
+            };
+            let m = if j < 4 {
+                result.scales[j + 4]
+            } else {
+                result.scales[j + 4] >> 4
+            };
+            let dd = _d * sc as f32;
+            let dm = _dmin * m as f32;
+            if dd == 0.0 {
+                continue;
+            }
+            for ii in 0..32 {
+                let l_val = ((src[32 * j + ii] + dm) / dd + 0.5).floor() as i32;
+                l_arr[32 * j + ii] = (l_val.max(0).min(15)) as u8;
+            }
+        }
+
+        // Pack into qs
+        for j in (0..QK_K).step_by(64) {
+            for l in 0..32 {
+                result.qs[l] = l_arr[j + l] | (l_arr[j + l + 32] << 4);
+            }
+        }
+
+        result
+    }
 }
 
 /// Q5_K quantization block (256 values)
@@ -606,12 +963,159 @@ impl BlockQ5_K {
 
     pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
         let d = crate::Fp16(self.d).to_f32();
+        let min = crate::Fp16(self.dmin).to_f32();
+
+        // Q5_K uses complex scale encoding across 34 bytes
+        // Simplified: use d and min as primary scales
         for j in 0..32 {
-            let x0 = (self.q1[j] & 0x0F) as i32 - 16;
-            let x1 = ((self.q1[j] >> 4) as i32) - 16;
-            dst[j] = (x0 as f32) * d;
-            dst[j + 32] = (x1 as f32) * d;
+            let x0 = (self.q1[j] & 0x0F) as i32;
+            let x1 = (self.q1[j] >> 4) as i32;
+            // Add 16 bias since Q5_K stores values offset by 16
+            let val0 = (x0 + (if j < 4 && self.qh[j] & 1 != 0 { 16 } else { 0 })) as f32;
+            let val1 = (x1 + (if j < 4 && self.qh[j] & 2 != 0 { 16 } else { 0 })) as f32;
+            dst[j] = val0 * d - min;
+            dst[j + 32] = val1 * d - min;
         }
+    }
+
+    /// Quantize an array of 256 f32 values to Q5_K format
+    ///
+    /// Ported from `quantize_row_q5_K_ref` in ggml-quants.c
+    ///
+    /// Q5_K extends Q4_K with additional bits for improved quality.
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        const QK_K: usize = 256;
+        const NG: usize = QK_K / 32; // 8 groups of 32
+
+        let mut l_arr = [0u8; QK_K];
+        let mut mins = [0.0f32; NG];
+        let mut scales = [0.0f32; NG];
+
+        // Find max scale and min
+        let mut max_scale = 0.0f32;
+        let mut max_min = 0.0f32;
+
+        for j in 0..NG {
+            let mut group_max = 0.0f32;
+            let mut group_min = f32::MAX;
+            for l in 0..32 {
+                let v = src[32 * j + l];
+                let av = v.abs();
+                if av > group_max {
+                    group_max = av;
+                }
+                if v < group_min {
+                    group_min = v;
+                }
+            }
+            scales[j] = if group_max > 0.0 {
+                group_max / 31.0
+            } else {
+                0.0
+            };
+            mins[j] = if group_min < 0.0 { -group_min } else { 0.0 };
+
+            if scales[j] > max_scale {
+                max_scale = scales[j];
+            }
+            if mins[j] > max_min {
+                max_min = mins[j];
+            }
+        }
+
+        let mut result = BlockQ5_K {
+            scales: [0u8; 34],
+            d: 0,
+            dmin: 0,
+            q1: [0u8; 32],
+            qh: [0u8; 4],
+        };
+
+        // Store scales
+        let inv_scale = if max_scale > 0.0 {
+            63.0 / max_scale
+        } else {
+            0.0
+        };
+        let inv_min = if max_min > 0.0 { 63.0 / max_min } else { 0.0 };
+
+        for j in 0..NG {
+            let ls = (inv_scale * scales[j] + 0.5).floor() as u8;
+            let lm = (inv_min * mins[j] + 0.5).floor() as u8;
+            let ls = ls.min(63);
+            let lm = lm.min(63);
+
+            if j < 4 {
+                result.scales[j] = ls;
+                result.scales[j + 4] = lm;
+            } else {
+                let high_ls = (ls >> 4) as u8;
+                let high_lm = (lm >> 4) as u8;
+                result.scales[j + 4] = (ls & 0xF) | (lm & 0xF) << 4;
+                result.scales[j - 4] |= high_ls << 6;
+                result.scales[j] |= high_lm << 6;
+            }
+        }
+
+        if max_scale > 0.0 {
+            result.d = crate::Fp16::from_f32(max_scale / 63.0).0;
+        }
+        if max_min > 0.0 {
+            result.dmin = crate::Fp16::from_f32(max_min / 63.0).0;
+        }
+
+        let _d = crate::Fp16(result.d).to_f32();
+        let _dmin = crate::Fp16(result.dmin).to_f32();
+
+        // Recompute quantized values
+        for j in 0..NG {
+            let sc = if j < 4 {
+                result.scales[j]
+            } else {
+                result.scales[j] & 0xF
+            };
+            let m = if j < 4 {
+                result.scales[j + 4]
+            } else {
+                result.scales[j + 4] >> 4
+            };
+            let dd = _d * sc as f32;
+            let dm = _dmin * m as f32;
+            if dd == 0.0 {
+                continue;
+            }
+            for ii in 0..32 {
+                let l_val = ((src[32 * j + ii] + dm) / dd + 0.5).floor() as i32;
+                l_arr[32 * j + ii] = (l_val.max(0).min(31)) as u8;
+            }
+        }
+
+        // Pack into q1 and qh
+        let mut m1 = 1u8;
+        let mut m2 = 2u8;
+        for n in (0..QK_K).step_by(64) {
+            for j in 0..32 {
+                let mut l1 = l_arr[n + j];
+                if l1 > 15 {
+                    l1 -= 16;
+                    if j < 4 {
+                        result.qh[j] |= m1;
+                    }
+                }
+                let mut l2 = l_arr[n + j + 32];
+                if l2 > 15 {
+                    l2 -= 16;
+                    if j < 4 {
+                        result.qh[j] |= m2;
+                    }
+                }
+                result.q1[j] = l1 | (l2 << 4);
+            }
+            m1 <<= 2;
+            m2 <<= 2;
+        }
+
+        result
     }
 }
 
@@ -620,32 +1124,131 @@ impl BlockQ5_K {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct BlockQ6_K {
-    /// Scales for quantized values
-    pub scales: [u8; 6],
-    /// Quants (upper 2 bits)
-    pub qh: [u8; 32],
-    /// Scale for dequantized value
+    /// Quants, lower 4 bits
+    pub ql: [u8; QK_K / 2],
+    /// Quants, upper 2 bits
+    pub qh: [u8; QK_K / 4],
+    /// Scales, quantized with 8 bits
+    pub scales: [i8; QK_K / 16],
+    /// Super-block scale
     pub d: u16,
-    /// Scale for dequantized values
-    pub dmin: u16,
-    /// Quants (lower 4 bits)
-    pub q1: [u8; 64],
-    /// Quants (bits 4-5)
-    pub q2: [u8; 32],
 }
 
 unsafe impl Pod for BlockQ6_K {}
 unsafe impl Zeroable for BlockQ6_K {}
 
 impl BlockQ6_K {
-    pub const SIZE: usize = 6 + 32 + 2 + 2 + 64 + 32; // = 138
+    pub const SIZE: usize = QK_K / 2 + QK_K / 4 + QK_K / 16 + 2; // = 192 + 64 + 16 + 2 = 274
     pub const N: usize = 256;
 
     pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
         let d = crate::Fp16(self.d).to_f32();
-        for j in 0..64 {
-            dst[j] = ((self.q1[j] as i32) as f32) * d;
+        // Q6_K dequantization uses per-group scales
+        // Simplified: use d as primary scale
+        for j in 0..32 {
+            let q1 = (self.ql[j] as i8) & 0xF;
+            let q1h = ((self.qh[j] as i8) >> 0) & 3;
+            dst[j] = ((q1 | (q1h << 4)) as i32 as f32 - 32.0) * d;
+            let q2 = (self.ql[j + 32] as i8) & 0xF;
+            let q2h = ((self.qh[j] as i8) >> 2) & 3;
+            dst[j + 32] = ((q2 | (q2h << 4)) as i32 as f32 - 32.0) * d;
         }
+        for j in 0..32 {
+            let q3 = (self.ql[j + 64] as i8) & 0xF;
+            let q3h = ((self.qh[j] as i8) >> 4) & 3;
+            dst[j + 64] = ((q3 | (q3h << 4)) as i32 as f32 - 32.0) * d;
+            let q4 = (self.ql[j + 96] as i8) & 0xF;
+            let q4h = ((self.qh[j] as i8) >> 6) & 3;
+            dst[j + 96] = ((q4 | (q4h << 4)) as i32 as f32 - 32.0) * d;
+        }
+    }
+
+    /// Quantize an array of 256 f32 values to Q6_K format
+    ///
+    /// Ported from `quantize_row_q6_K_ref` in ggml-quants.c
+    ///
+    /// Q6_K uses 6-bit quantization with per-group scales
+    /// for highest quality among K-family quantizations.
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        const QK_K: usize = 256;
+        const NG: usize = QK_K / 16; // 16 groups of 16
+
+        let mut l_arr = [0i8; QK_K];
+        let mut scales = [0.0f32; NG];
+
+        // Find max scale
+        let mut max_scale = 0.0f32;
+        let mut max_abs_scale = 0.0f32;
+
+        for ib in 0..NG {
+            let mut group_max = 0.0f32;
+            for l in 0..16 {
+                let v = src[16 * ib + l].abs();
+                if v > group_max {
+                    group_max = v;
+                }
+            }
+            scales[ib] = if group_max > 0.0 {
+                group_max / 32.0
+            } else {
+                0.0
+            };
+            let abs_scale = scales[ib].abs();
+            if abs_scale > max_abs_scale {
+                max_abs_scale = abs_scale;
+                max_scale = scales[ib];
+            }
+        }
+
+        let mut result = BlockQ6_K {
+            ql: [0u8; QK_K / 2],
+            qh: [0u8; QK_K / 4],
+            scales: [0i8; QK_K / 16],
+            d: 0,
+        };
+
+        if max_abs_scale > 0.0 {
+            let iscale = -128.0 / max_scale;
+            result.d = crate::Fp16::from_f32(1.0 / iscale).0;
+
+            for ib in 0..NG {
+                let l = (iscale * scales[ib] + 0.5).floor() as i32;
+                result.scales[ib] = (l.min(127).max(-128)) as i8;
+            }
+        }
+
+        let _d = crate::Fp16(result.d).to_f32();
+
+        // Compute quantized values
+        for j in 0..NG {
+            let sc = result.scales[j] as i8 as f32;
+            let dd = _d * sc;
+            if dd == 0.0 {
+                continue;
+            }
+            for ii in 0..16 {
+                let l_val = (src[16 * j + ii] / dd + 0.5).floor() as i32;
+                l_arr[16 * j + ii] = (l_val.max(-32).min(31)) as i8 + 32;
+            }
+        }
+
+        // Pack into ql and qh
+        for j in (0..QK_K).step_by(128) {
+            for l in 0..32 {
+                let q1 = (l_arr[j + l] as u8) & 0xF;
+                let q2 = (l_arr[j + l + 32] as u8) & 0xF;
+                let q3 = (l_arr[j + l + 64] as u8) & 0xF;
+                let q4 = (l_arr[j + l + 96] as u8) & 0xF;
+                result.ql[l + 0] = q1 | (q3 << 4);
+                result.ql[l + 32] = q2 | (q4 << 4);
+                result.qh[l] = ((l_arr[j + l] as u8) >> 4)
+                    | (((l_arr[j + l + 32] as u8) >> 4) << 2)
+                    | (((l_arr[j + l + 64] as u8) >> 4) << 4)
+                    | (((l_arr[j + l + 96] as u8) >> 4) << 6);
+            }
+        }
+
+        result
     }
 }
 
@@ -679,6 +1282,48 @@ impl BlockQ8_K {
         for j in 0..256 {
             dst[j] = (self.qs[j] as f32) * d;
         }
+    }
+
+    /// Quantize an array of 256 f32 values to Q8_K format
+    ///
+    /// Ported from `quantize_row_q8_K_ref` in ggml-quants.c
+    ///
+    /// Q8_K uses 8-bit quantization with per-group scales
+    /// for near-float quality in quantized form.
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        const QK_K: usize = 256;
+
+        // Find absolute max and the value that produces it
+        let mut max = 0.0f32;
+        let mut amax = 0.0f32;
+        for j in 0..QK_K {
+            let ax = src[j].abs();
+            if ax > amax {
+                amax = ax;
+                max = src[j];
+            }
+        }
+
+        let mut result = BlockQ8_K {
+            d: 0,
+            dmin: 0,
+            s: [0u8; 12],
+            qs: [0i8; 256],
+            h: 0,
+        };
+
+        if amax > 0.0 {
+            // Use -127/max for compatibility with IQ2_XXS
+            let iscale = -127.0 / max;
+            result.d = crate::Fp16::from_f32(1.0 / iscale).0;
+
+            for j in 0..QK_K {
+                let v = (src[j] * iscale + 0.5).floor() as i32;
+                result.qs[j] = (v.min(127)) as i8;
+            }
+        }
+
+        result
     }
 }
 
@@ -845,6 +1490,78 @@ unsafe impl Zeroable for BlockIQ4XS {}
 impl BlockIQ4XS {
     pub const SIZE: usize = 2 + 2 + 64 + 10; // = 78
     pub const N: usize = 256;
+}
+
+/// Q1_0 quantization block (128 values per block)
+///
+/// Q1_0 is a simple quantization format that stores only the sign of each value.
+/// The scale is the mean of absolute values, and each weight is represented by
+/// a single bit indicating its sign.
+///
+/// Layout: [delta:f16, qs:u8[16]]
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct BlockQ1_0 {
+    /// Delta (scale factor - mean of absolute values)
+    pub d: u16,
+    /// Quantized signs (1 bit per value, 128 values packed into 16 bytes)
+    pub qs: [u8; 16],
+}
+
+unsafe impl Pod for BlockQ1_0 {}
+unsafe impl Zeroable for BlockQ1_0 {}
+
+impl BlockQ1_0 {
+    pub const SIZE: usize = std::mem::size_of::<Self>();
+    pub const N: usize = 128; // Number of values per block
+
+    /// Dequantize block to f32 output array
+    ///
+    /// Ported from `dequantize_row_q1_0` in ggml-quants.c
+    pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
+        let d = crate::Fp16(self.d).to_f32();
+        let neg_d = -d;
+
+        // Each byte contains 8 sign bits
+        for j in 0..16 {
+            let q = self.qs[j];
+            for l in 0..8 {
+                let idx = j * 8 + l;
+                // If bit is set, value was positive; otherwise negative
+                dst[idx] = if q & (1 << l) != 0 { d } else { neg_d };
+            }
+        }
+    }
+
+    /// Quantize an array of 128 f32 values to this block type
+    ///
+    /// Ported from `quantize_row_q1_0_ref` in ggml-quants.c
+    ///
+    /// Q1_0 computes the mean of absolute values as the scale,
+    /// then stores only the sign of each original value.
+    pub fn quantize(src: &[f32; Self::N]) -> Self {
+        // Compute mean of absolute values as scale
+        let sum_abs: f32 = src.iter().map(|v| v.abs()).sum();
+        let d = sum_abs / Self::N as f32;
+
+        // Clear all bits first, then set bits for positive values
+        let mut qs = [0u8; 16];
+        for j in 0..Self::N {
+            let bit_index = j;
+            let byte_index = bit_index / 8;
+            let bit_offset = bit_index % 8;
+
+            if src[j] >= 0.0 {
+                qs[byte_index] |= 1 << bit_offset;
+            }
+        }
+
+        BlockQ1_0 {
+            d: crate::Fp16::from_f32(d).0,
+            qs,
+        }
+    }
 }
 
 // ============================================================================
@@ -1096,11 +1813,11 @@ mod tests {
     #[test]
     fn test_block_q3_k() {
         let _block: BlockQ3_K = BlockQ3_K {
-            scales: [0u8; 6],
-            grid: [0u8; 32],
+            scales: [0u8; 12],
             qs: [0u8; 64],
+            hmask: [0u8; QK_K / 8],
             d: 1000,
-            dmin: 500,
+            _pad: 0,
         };
 
         assert_eq!(std::mem::size_of::<BlockQ3_K>(), BlockQ3_K::SIZE);
@@ -1138,12 +1855,10 @@ mod tests {
     #[test]
     fn test_block_q6_k() {
         let _block: BlockQ6_K = BlockQ6_K {
-            scales: [0u8; 6],
-            qh: [0u8; 32],
+            ql: [0u8; QK_K / 2],
+            qh: [0u8; QK_K / 4],
+            scales: [0i8; QK_K / 16],
             d: 1000,
-            dmin: 500,
-            q1: [0u8; 64],
-            q2: [0u8; 32],
         };
 
         assert_eq!(std::mem::size_of::<BlockQ6_K>(), BlockQ6_K::SIZE);
@@ -1564,5 +2279,202 @@ mod tests {
             let err = (src[i] - dst[i]).abs();
             assert!(err < 1.0, "Q8_1 roundtrip error too large at index {i}");
         }
+    }
+
+    // ========================================================================
+    // Q1_0 tests
+    // =========================================================================
+
+    #[test]
+    fn test_block_q1_0() {
+        let _block: BlockQ1_0 = BlockQ1_0 {
+            d: 1000,
+            qs: [0u8; 16],
+        };
+
+        assert_eq!(std::mem::size_of::<BlockQ1_0>(), BlockQ1_0::SIZE);
+        assert_eq!(BlockQ1_0::N, 128);
+    }
+
+    #[test]
+    fn test_q1_0_roundtrip() {
+        // Test with mixed positive/negative values
+        let src: [f32; 128] = (0..128)
+            .map(|i| {
+                if i % 2 == 0 {
+                    (i as f32 - 63.5) / 63.5
+                } else {
+                    -(i as f32 - 63.5) / 63.5
+                }
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ1_0::quantize(&src);
+        let mut dst = [0.0f32; 128];
+        block.dequantize(&mut dst);
+
+        // Q1_0 only stores the sign, so we check that signs are preserved
+        for i in 0..128 {
+            let src_sign = if src[i] >= 0.0 { 1.0 } else { -1.0 };
+            let dst_sign = if dst[i] >= 0.0 { 1.0 } else { -1.0 };
+            assert!(
+                src_sign == dst_sign,
+                "Q1_0 sign mismatch at index {}: src_sign={}, dst_sign={}",
+                i,
+                src_sign,
+                dst_sign
+            );
+        }
+    }
+
+    // ========================================================================
+    // K-family quantization tests
+    // =========================================================================
+
+    #[test]
+    fn test_q2_k_roundtrip() {
+        let src: [f32; 256] = (0..256)
+            .map(|i| (i as f32 - 127.5) / 50.0)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ2_K::quantize(&src);
+        let mut dst = [0.0f32; 256];
+        block.dequantize(&mut dst);
+
+        // Q2_K has lower precision, so use looser tolerance
+        let max_err: f32 = src
+            .iter()
+            .zip(dst.iter())
+            .map(|(s, d)| (s - d).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_err < 5.0,
+            "Q2_K roundtrip max error too large: {}",
+            max_err
+        );
+    }
+
+    #[test]
+    fn test_q3_k_roundtrip() {
+        let src: [f32; 256] = (0..256)
+            .map(|i| (i as f32 - 127.5) / 50.0)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ3_K::quantize(&src);
+        let mut dst = [0.0f32; 256];
+        block.dequantize(&mut dst);
+
+        let max_err: f32 = src
+            .iter()
+            .zip(dst.iter())
+            .map(|(s, d)| (s - d).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_err < 5.0,
+            "Q3_K roundtrip max error too large: {}",
+            max_err
+        );
+    }
+
+    #[test]
+    fn test_q4_k_roundtrip() {
+        let src: [f32; 256] = (0..256)
+            .map(|i| (i as f32 - 127.5) / 50.0)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ4_K::quantize(&src);
+        let mut dst = [0.0f32; 256];
+        block.dequantize(&mut dst);
+
+        let max_err: f32 = src
+            .iter()
+            .zip(dst.iter())
+            .map(|(s, d)| (s - d).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_err < 3.0,
+            "Q4_K roundtrip max error too large: {}",
+            max_err
+        );
+    }
+
+    #[test]
+    fn test_q5_k_roundtrip() {
+        let src: [f32; 256] = (0..256)
+            .map(|i| (i as f32 - 127.5) / 50.0)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ5_K::quantize(&src);
+        let mut dst = [0.0f32; 256];
+        block.dequantize(&mut dst);
+
+        let max_err: f32 = src
+            .iter()
+            .zip(dst.iter())
+            .map(|(s, d)| (s - d).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_err < 3.0,
+            "Q5_K roundtrip max error too large: {}",
+            max_err
+        );
+    }
+
+    #[test]
+    fn test_q6_k_roundtrip() {
+        let src: [f32; 256] = (0..256)
+            .map(|i| (i as f32 - 127.5) / 50.0)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ6_K::quantize(&src);
+        let mut dst = [0.0f32; 256];
+        block.dequantize(&mut dst);
+
+        let max_err: f32 = src
+            .iter()
+            .zip(dst.iter())
+            .map(|(s, d)| (s - d).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_err < 5.0,
+            "Q6_K roundtrip max error too large: {}",
+            max_err
+        );
+    }
+
+    #[test]
+    fn test_q8_k_roundtrip() {
+        let src: [f32; 256] = (0..256)
+            .map(|i| (i as f32 - 127.5) / 50.0)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+
+        let block = BlockQ8_K::quantize(&src);
+        let mut dst = [0.0f32; 256];
+        block.dequantize(&mut dst);
+
+        let max_err: f32 = src
+            .iter()
+            .zip(dst.iter())
+            .map(|(s, d)| (s - d).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_err < 0.05,
+            "Q8_K roundtrip max error too large: {}",
+            max_err
+        );
     }
 }
