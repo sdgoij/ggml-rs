@@ -50,6 +50,9 @@ fn execute_normalization_f32(
         NormalizationOp::LayerNorm => {
             execute_layer_norm_f32(dst, src, src_data, eps, true);
         }
+        NormalizationOp::LayerNormBack => {
+            execute_layer_norm_back_f32(dst, src, eps);
+        }
         NormalizationOp::GroupNorm => {
             execute_group_norm_f32(dst, src, src_data, eps);
         }
@@ -103,6 +106,9 @@ fn execute_normalization_f16(
                 }
             }
         }
+        NormalizationOp::LayerNormBack => {
+            execute_layer_norm_back_f16(dst, src, eps);
+        }
         _ => {
             let _ = (dst, op, src, eps);
         }
@@ -154,23 +160,262 @@ fn execute_normalization_bf16(
                 }
             }
         }
+        NormalizationOp::LayerNormBack => {
+            execute_layer_norm_back_bf16(dst, src, eps);
+        }
         _ => {
             let _ = (dst, op, src, eps);
         }
     }
 }
 
-/// Generic normalization for all types
+/// Execute normalization operation on generic (quantized) data
 fn execute_normalization_generic(
-    _dst: &mut crate::Tensor,
-    _op: NormalizationOp,
-    _src: &crate::Tensor,
-    _eps: f32,
+    dst: &mut crate::Tensor,
+    op: NormalizationOp,
+    src: &crate::Tensor,
+    eps: f32,
 ) {
-    let _ = _op;
-    let _ = _dst;
-    let _ = _src;
-    let _ = _eps;
+    // For quantized types, dequantize first, compute, then quantize back
+    match op {
+        NormalizationOp::LayerNormBack => {
+            execute_layer_norm_back_generic(dst, src, eps);
+        }
+        _ => {
+            let _ = (dst, op, src, eps);
+        }
+    }
+}
+
+/// Execute LayerNorm backward pass in F32
+///
+/// Computes the gradient of the loss with respect to the input x,
+/// given the gradient of the loss with respect to the output y.
+///
+/// For LayerNorm: `y = (x - mean) / sqrt(var + eps)`
+/// The backward formula is:
+/// `dx = (1 / (N * std)) * (N * dy - sum(dy) - x_hat * sum(dy * x_hat))`
+///
+/// # Arguments
+/// * `dst` - Forward output tensor (contains upstream gradient in `.grad`)
+/// * `src` - Forward input tensor (gradient will be written to `.grad`)
+/// * `eps` - Epsilon for numerical stability
+fn execute_layer_norm_back_f32(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+
+    if n_dims < 2 {
+        return;
+    }
+
+    // Read upstream gradient dy from dst.grad
+    let n_elements = src.nelements() as usize;
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+
+    // Read forward input x from src.data
+    let x_data = unsafe { std::slice::from_raw_parts(src.data as *const f32, n_elements) };
+
+    // Get gradient output buffer (src.grad)
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = (c as i64) * channel_size;
+        let channel_x = &x_data[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+
+        let n_f32 = channel_size as f32;
+
+        // Compute mean
+        let mean: f32 = channel_x.iter().sum::<f32>() / n_f32;
+
+        // Compute variance
+        let variance: f32 = channel_x
+            .iter()
+            .map(|x| (x - mean) * (x - mean))
+            .sum::<f32>()
+            / n_f32;
+
+        let std = (variance + eps).sqrt();
+        let inv_std = 1.0 / std;
+
+        // Compute x_hat = (x - mean) / std
+        let x_hat: Vec<f32> = channel_x.iter().map(|&x| (x - mean) * inv_std).collect();
+
+        // Compute sum_dy = Σ(dy)
+        let sum_dy: f32 = channel_dy.iter().sum();
+
+        // Compute sum_dy_xhat = Σ(dy * x_hat)
+        let sum_dy_xhat: f32 = channel_dy
+            .iter()
+            .zip(x_hat.iter())
+            .map(|(&dy, &xh)| dy * xh)
+            .sum();
+
+        // Compute gradient: dx = (N * dy - sum_dy - x_hat * sum_dy_xhat) / (N * std)
+        let scale = 1.0 / (n_f32 * std);
+
+        for i in 0..channel_size {
+            let dx_i =
+                (channel_dy[i as usize] * n_f32 - sum_dy - x_hat[i as usize] * sum_dy_xhat) * scale;
+            grad_data[(start + i) as usize] = dx_i;
+        }
+    }
+}
+
+/// Execute LayerNorm backward pass in F16
+fn execute_layer_norm_back_f16(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+
+    // Convert src.data (F16) to F32
+    let src_data_u16 = unsafe { std::slice::from_raw_parts(src.data as *const u16, n_elements) };
+    let x_f32: Vec<f32> = src_data_u16.iter().map(|&x| Fp16(x).to_f32()).collect();
+
+    // Read upstream gradient dy from dst.grad (F32)
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+
+    // Get gradient output buffer (src.grad as F16)
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = (c as i64) * channel_size;
+        let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+
+        let n_f32 = channel_size as f32;
+
+        // Compute mean
+        let mean: f32 = channel_x.iter().sum::<f32>() / n_f32;
+
+        // Compute variance
+        let variance: f32 = channel_x
+            .iter()
+            .map(|x| (x - mean) * (x - mean))
+            .sum::<f32>()
+            / n_f32;
+
+        let std = (variance + eps).sqrt();
+        let inv_std = 1.0 / std;
+
+        // Compute x_hat
+        let x_hat: Vec<f32> = channel_x.iter().map(|&x| (x - mean) * inv_std).collect();
+
+        // Compute sum_dy and sum_dy_xhat
+        let sum_dy: f32 = channel_dy.iter().sum();
+        let sum_dy_xhat: f32 = channel_dy
+            .iter()
+            .zip(x_hat.iter())
+            .map(|(&dy, &xh)| dy * xh)
+            .sum();
+
+        // Compute gradient and convert to F16
+        let scale = 1.0 / (n_f32 * std);
+
+        for i in 0..channel_size {
+            let dx_i =
+                (channel_dy[i as usize] * n_f32 - sum_dy - x_hat[i as usize] * sum_dy_xhat) * scale;
+            grad_data[(start + i) as usize] = Fp16::from_f32(dx_i).0;
+        }
+    }
+}
+
+/// Execute LayerNorm backward pass in BF16
+fn execute_layer_norm_back_bf16(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+
+    // Convert src.data (BF16) to F32
+    let src_data_u16 = unsafe { std::slice::from_raw_parts(src.data as *const u16, n_elements) };
+    let x_f32: Vec<f32> = src_data_u16
+        .iter()
+        .map(|&x| crate::Bf16 { bits: x }.to_f32())
+        .collect();
+
+    // Read upstream gradient dy from dst.grad (F32)
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+
+    // Get gradient output buffer (src.grad as BF16)
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = (c as i64) * channel_size;
+        let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+
+        let n_f32 = channel_size as f32;
+
+        // Compute mean
+        let mean: f32 = channel_x.iter().sum::<f32>() / n_f32;
+
+        // Compute variance
+        let variance: f32 = channel_x
+            .iter()
+            .map(|x| (x - mean) * (x - mean))
+            .sum::<f32>()
+            / n_f32;
+
+        let std = (variance + eps).sqrt();
+        let inv_std = 1.0 / std;
+
+        // Compute x_hat
+        let x_hat: Vec<f32> = channel_x.iter().map(|&x| (x - mean) * inv_std).collect();
+
+        // Compute sum_dy and sum_dy_xhat
+        let sum_dy: f32 = channel_dy.iter().sum();
+        let sum_dy_xhat: f32 = channel_dy
+            .iter()
+            .zip(x_hat.iter())
+            .map(|(&dy, &xh)| dy * xh)
+            .sum();
+
+        // Compute gradient and convert to BF16
+        let scale = 1.0 / (n_f32 * std);
+
+        for i in 0..channel_size {
+            let dx_i =
+                (channel_dy[i as usize] * n_f32 - sum_dy - x_hat[i as usize] * sum_dy_xhat) * scale;
+            grad_data[(start + i) as usize] = crate::Bf16::from_f32(dx_i).bits;
+        }
+    }
+}
+
+/// Generic LayerNorm backward for quantized types (dequantize, compute, quantize)
+fn execute_layer_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let _ = (dst, src, eps);
+    // TODO: Implement proper dequantize -> compute -> quantize for quantized types
 }
 
 /// Layer normalization (mean-centered)
@@ -411,6 +656,44 @@ pub fn normalize_l2(data: &[f32], dst: &mut [f32], eps: f32) {
     }
 }
 
+/// Compute layer normalization backward (gradient computation)
+///
+/// Given input x and upstream gradient dy, computes the gradient dx
+/// with respect to the input.
+pub fn normalize_layer_back(x: &[f32], dy: &[f32], dst: &mut [f32], eps: f32) {
+    let n = x.len();
+    if n == 0 {
+        return;
+    }
+
+    let n_f32 = n as f32;
+
+    // Compute mean
+    let mean: f32 = x.iter().sum::<f32>() / n_f32;
+
+    // Compute variance
+    let variance: f32 = x.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / n_f32;
+
+    let std = (variance + eps).sqrt();
+    let inv_std = 1.0 / std;
+
+    // Compute x_hat = (x - mean) / std
+    let x_hat: Vec<f32> = x.iter().map(|&x| (x - mean) * inv_std).collect();
+
+    // Compute sum_dy = Σ(dy)
+    let sum_dy: f32 = dy.iter().sum();
+
+    // Compute sum_dy_xhat = Σ(dy * x_hat)
+    let sum_dy_xhat: f32 = dy.iter().zip(x_hat.iter()).map(|(&dy, &xh)| dy * xh).sum();
+
+    // Compute gradient: dx = (N * dy - sum_dy - x_hat * sum_dy_xhat) / (N * std)
+    let scale = 1.0 / (n_f32 * std);
+
+    for i in 0..n {
+        dst[i] = (dy[i] * n_f32 - sum_dy - x_hat[i] * sum_dy_xhat) * scale;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,5 +755,26 @@ mod tests {
             let expected = data[i] / original_rms;
             assert!((dst[i] - expected).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn test_normalize_layer_back() {
+        let x = [1.0, 2.0, 3.0, 4.0, 5.0];
+        let dy = [1.0, 0.5, 0.3, 0.2, 0.1]; // upstream gradient
+        let mut dx = vec![0.0f32; 5];
+        normalize_layer_back(&x, &dy, &mut dx, 1e-5);
+
+        // Verify the gradient is valid (finite values)
+        for &val in &dx {
+            assert!(val.is_finite(), "Gradient should be finite: {}", val);
+        }
+
+        // The gradient should sum to approximately zero (property of LayerNorm backward)
+        let sum_dx: f32 = dx.iter().sum();
+        assert!(
+            sum_dx.abs() < 0.1,
+            "Gradient sum {} should be close to 0",
+            sum_dx
+        );
     }
 }

@@ -350,6 +350,10 @@ pub enum Op {
     RMSNorm,
     /// RMS normalize backward
     RMSNormBack,
+    /// Layer normalize
+    LayerNorm,
+    /// Layer normalize backward
+    LayerNormBack,
     /// Group normalize
     GroupNorm,
     /// L2 normalize
@@ -541,6 +545,8 @@ impl Op {
             Op::Norm => "norm",
             Op::RMSNorm => "rms_norm",
             Op::RMSNormBack => "rms_norm_back",
+            Op::LayerNorm => "layer_norm",
+            Op::LayerNormBack => "layer_norm_back",
             Op::GroupNorm => "group_norm",
             Op::L2Norm => "l2_norm",
             Op::MulMat => "mul_mat",
@@ -654,6 +660,8 @@ impl Op {
             Op::Norm => "norm",
             Op::RMSNorm => "rms_norm",
             Op::RMSNormBack => "rms_norm_b",
+            Op::LayerNorm => "layer_norm",
+            Op::LayerNormBack => "layer_norm_b",
             Op::GroupNorm => "group_norm",
             Op::L2Norm => "l2_norm",
             Op::MulMat => "mm",

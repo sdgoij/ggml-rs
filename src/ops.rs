@@ -467,6 +467,30 @@ pub fn rms_norm_inplace(a: &Tensor, eps: f32) -> Tensor {
     rms_norm(a, eps)
 }
 
+/// Layer normalize along rows
+///
+/// Layer normalization normalizes the mean and variance across all dimensions
+/// except the batch dimension. Unlike RMSNorm, LayerNorm centers the data
+/// by subtracting the mean before normalizing.
+///
+/// # Arguments
+/// * `a` - Input tensor to normalize
+/// * `eps` - Small constant for numerical stability
+///
+/// # Returns
+/// A new tensor with layer-normalized values
+pub fn layer_norm(a: &Tensor, eps: f32) -> Tensor {
+    let mut result = Tensor::new(a.type_, &a.ne);
+    result.op = Op::LayerNorm;
+    result.op_params[0] = eps.to_bits() as i32;
+    result
+}
+
+/// Layer normalize along rows (in-place)
+pub fn layer_norm_inplace(a: &Tensor, eps: f32) -> Tensor {
+    layer_norm(a, eps)
+}
+
 /// Group normalize along rows
 pub fn group_norm(a: &Tensor, n_groups: i32, eps: f32) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
@@ -2454,6 +2478,24 @@ mod tests {
         let result = rms_norm_inplace(&a, 1e-5);
 
         assert_eq!(result.op, Op::RMSNorm);
+    }
+
+    #[test]
+    fn test_layer_norm() {
+        let ne = [10, 0, 0, 0];
+        let a = Tensor::new(Type::F32, &ne);
+        let result = layer_norm(&a, 1e-5);
+
+        assert_eq!(result.op, Op::LayerNorm);
+    }
+
+    #[test]
+    fn test_layer_norm_inplace() {
+        let ne = [10, 0, 0, 0];
+        let a = Tensor::new(Type::F32, &ne);
+        let result = layer_norm_inplace(&a, 1e-5);
+
+        assert_eq!(result.op, Op::LayerNorm);
     }
 
     #[test]

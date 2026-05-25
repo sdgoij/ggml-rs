@@ -815,6 +815,13 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                 cpu::execute_normalization(&mut *t_ptr, NormalizationOp::RMSNorm, &*t_ptr, eps);
             }
         }
+        Op::LayerNorm => {
+            let eps = f32::from_bits(tensor.op_params[0] as u32);
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::execute_normalization(&mut *t_ptr, NormalizationOp::LayerNorm, &*t_ptr, eps);
+            }
+        }
         Op::GroupNorm => {
             let eps = f32::from_bits(tensor.op_params[1] as u32);
             let t_ptr = tensor as *mut Tensor;
@@ -1643,6 +1650,24 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
         }
 
+        // LayerNormBack - LayerNorm backward
+        Op::LayerNormBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let eps = f32::from_bits(tensor.op_params[0] as u32);
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::execute_normalization(
+                    &mut *t_ptr,
+                    crate::types::NormalizationOp::LayerNormBack,
+                    src,
+                    eps,
+                );
+            }
+        }
+
         // SoftmaxBack - Softmax backward
         Op::SoftmaxBack => {
             if tensor.src[0].is_null() {
@@ -2396,6 +2421,7 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::Mean => Op::Mean,
         Op::Norm => Op::Norm,
         Op::RMSNorm => Op::RMSNormBack,
+        Op::LayerNorm => Op::LayerNormBack,
         Op::Scale => Op::Scale,
         Op::Softmax => Op::SoftmaxBack,
         Op::RoPE => Op::RoPEBack,

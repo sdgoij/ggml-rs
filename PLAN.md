@@ -327,8 +327,25 @@ Port Remaining ggml C++ Code to Rust
 - [x] **`graph_reset(graph)`** — reset all graph nodes to zero state
 
 ### Additional Missing Features
-- [ ] **LayerNorm** — forward pass (enum exists but no implementation in `normalization.rs`)
-- [ ] **LayerNorm backward** — gradient computation for layer normalization
+- [x] **LayerNorm** — forward pass (enum exists but no implementation in `normalization.rs`)
+  - Added `Op::LayerNorm` and `Op::LayerNormBack` variants to the `Op` enum
+  - Added `layer_norm()` and `layer_norm_inplace()` public API functions in `ops.rs`
+  - Added execution path for `Op::LayerNorm` in `graph.rs`
+  - Added backward operation mapping for `LayerNorm` -> `LayerNormBack` in `get_backward_op()`
+  - Added unit tests for `layer_norm` and `layer_norm_inplace`
+- [x] **LayerNorm backward** — gradient computation for layer normalization
+  - Added `execute_layer_norm_back_f32()` function with proper backward formula:
+    `dx = (1 / (N * std)) * (N * dy - sum(dy) - x_hat * sum(dy * x_hat))`
+  - Added `execute_layer_norm_back_f16()` for F16 type support (converts to/from F32)
+  - Added `execute_layer_norm_back_bf16()` for BF16 type support (converts to/from F32)
+  - Added `execute_layer_norm_back_generic()` for quantized types (stub, TODO)
+  - Added `LayerNormBack` case in `execute_normalization_f32()`
+  - Added `LayerNormBack` case in `execute_normalization_f16()`
+  - Added `LayerNormBack` case in `execute_normalization_bf16()`
+  - Added `LayerNormBack` case in `execute_normalization_generic()`
+  - Added `Op::LayerNormBack` execution case in `graph.rs`
+  - Added `normalize_layer_back()` test helper function
+  - Added unit test `test_normalize_layer_back()`
 - [ ] **Pool1D implementation** — pooling operation forward pass
 - [ ] **Pool2D implementation** — pooling operation forward pass
 - [ ] **Argsort implementation** — sorting tensor indices
