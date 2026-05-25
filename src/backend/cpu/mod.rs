@@ -5,6 +5,7 @@
 
 pub mod activation;
 pub mod amx;
+pub mod llamafile;
 pub mod r#async;
 pub mod binary_ops;
 pub mod conv;
