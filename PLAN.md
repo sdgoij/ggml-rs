@@ -213,16 +213,16 @@ Port Remaining ggml C++ Code to Rust
 - [x] **Optimizer context** — optimizer state management (*`create_adamw_moments`/`create_sgd_momentum` in `optimizer.rs`*)
 - [x] **AdamW step** — complete AdamW implementation (*`execute_opt_step_adamw` in `optimizer.rs`*)
 - [x] **SGD step** — complete SGD implementation (*`execute_opt_step_sgd` in `optimizer.rs`*)
-- [ ] **Learning rate scheduling** — warmup, cosine, etc.
-- [ ] **Gradient accumulation** — accumulate gradients over steps
-- [ ] **Gradient clipping** — gradient norm clipping
+- [x] **Learning rate scheduling** — warmup, cosine, etc. (*`optim/scheduler.rs`*)
+- [x] **Gradient accumulation** — accumulate gradients over steps (*`optim/gradient.rs`*)
+- [x] **Gradient clipping** — gradient norm clipping (*`optim/gradient.rs`*)
 
 #### 8.2 Loss Functions
 - [x] **Cross-entropy loss** — forward pass (*`execute_cross_entropy_loss` in `loss.rs`*)
 - [x] **Cross-entropy loss backward** — complete gradient computation (*`execute_cross_entropy_loss_back` in `loss.rs`*)
-- [ ] **Mean squared error** — MSE loss
-- [ ] **Hinge loss** — classification loss
-- [ ] **Label smoothing** — loss function modifier
+- [x] **Mean squared error** — MSE loss (*`loss.rs`*)
+- [x] **Hinge loss** — classification loss (*`loss.rs`*)
+- [x] **Label smoothing** — loss function modifier (*`loss.rs`*)
 
 ### Phase 9: Threading & Concurrency
 

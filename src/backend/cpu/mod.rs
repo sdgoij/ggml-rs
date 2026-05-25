@@ -13,6 +13,7 @@ pub mod llamafile;
 pub mod loss;
 pub mod matmul;
 pub mod normalization;
+pub mod optim;
 pub mod optimizer;
 pub mod reduction_ops;
 pub mod repack;
