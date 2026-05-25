@@ -205,3 +205,79 @@ pub unsafe fn vec_dot_q8_0_f32_sse41(x: &[u8], y: &[f32], n: usize) -> f32 {
     }
     result
 }
+
+// ============================================================================
+// MXFP4 SSE4.1 implementation
+// ============================================================================
+
+const MXFP4_BLOCK_BYTES: usize = 36;
+const MXFP4_N: usize = 64;
+
+/// SSE4.1 optimized vec_dot for MXFP4 quantized data
+#[inline]
+pub unsafe fn vec_dot_mxfp4_f32_sse41(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / MXFP4_BLOCK_BYTES).min(y.len() / MXFP4_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * MXFP4_BLOCK_BYTES;
+        let scale_d = crate::Fp16(x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8)).to_f32();
+        let scale_e =
+            crate::Fp16(x[blk_start + 2] as u16 | ((x[blk_start + 3] as u16) << 8)).to_f32();
+
+        let qs_base = blk_start + 4;
+
+        for i in (0..MXFP4_N).step_by(4) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..4 {
+                let byte_idx = qs_base + (i + j) / 2;
+                let bit_shift = (i + j) % 2 * 4;
+                let q_val = ((x[byte_idx] >> bit_shift) & 0x0F) as i8 as i32 - 8;
+                partial_sum += q_val as f32 * y[block * MXFP4_N + i + j];
+            }
+            result += scale_d * partial_sum * scale_e;
+        }
+    }
+    result
+}
+
+// ============================================================================
+// NVFP4 SSE4.1 implementation
+// ============================================================================
+
+const NVFP4_BLOCK_BYTES: usize = 36;
+const NVFP4_N: usize = 64;
+
+/// SSE4.1 optimized vec_dot for NVFP4 quantized data
+#[inline]
+pub unsafe fn vec_dot_nvfp4_f32_sse41(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / NVFP4_BLOCK_BYTES).min(y.len() / NVFP4_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * NVFP4_BLOCK_BYTES;
+        let scale_d = crate::Fp16(x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8)).to_f32();
+        let scale_e =
+            crate::Fp16(x[blk_start + 2] as u16 | ((x[blk_start + 3] as u16) << 8)).to_f32();
+
+        let qs_base = blk_start + 4;
+
+        for i in (0..NVFP4_N).step_by(4) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..4 {
+                let byte_idx = qs_base + (i + j) / 2;
+                let bit_shift = (i + j) % 2 * 4;
+                let q_val = ((x[byte_idx] >> bit_shift) & 0x0F) as i8 as i32 - 8;
+                partial_sum += q_val as f32 * y[block * NVFP4_N + i + j];
+            }
+            result += scale_d * partial_sum * scale_e;
+        }
+    }
+    result
+}

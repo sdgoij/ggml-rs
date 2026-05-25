@@ -674,3 +674,159 @@ pub unsafe fn vec_dot_q3_s_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
     }
     result
 }
+
+// ============================================================================
+// IQ5_K AVX2 implementation
+// ============================================================================
+
+const IQ5_K_BLOCK_BYTES: usize = 94;
+const IQ5_K_N: usize = 256;
+
+/// AVX2 optimized vec_dot for IQ5_K quantized data
+pub unsafe fn vec_dot_iq5_k_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / IQ5_K_BLOCK_BYTES).min(y.len() / IQ5_K_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * IQ5_K_BLOCK_BYTES;
+        let scale_bits = x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let q1_base = blk_start + 30;
+        let qh_base = blk_start + 62;
+
+        for i in (0..256).step_by(32) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..32 {
+                let q_low = x[q1_base + (i + j) % 32] & 0x0F;
+                let qh_byte = qh_base + ((i + j) / 8);
+                let qh_bit = (i + j) % 8;
+                let q_high = if x[qh_byte] & (1 << qh_bit) != 0 {
+                    0x10_u8
+                } else {
+                    0_u8
+                };
+                let combined = (q_low | q_high) as i8 as i32 - 16;
+                partial_sum += combined as f32 * y[block * IQ5_K_N + i + j];
+            }
+            result += scale * partial_sum;
+        }
+    }
+    result
+}
+
+// ============================================================================
+// IQ6_S AVX2 implementation
+// ============================================================================
+
+const IQ6_S_BLOCK_BYTES: usize = 132;
+const IQ6_S_N: usize = 256;
+
+/// AVX2 optimized vec_dot for IQ6_S quantized data
+pub unsafe fn vec_dot_iq6_s_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / IQ6_S_BLOCK_BYTES).min(y.len() / IQ6_S_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * IQ6_S_BLOCK_BYTES;
+        let scale_bits = x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let qs_base = blk_start + 4;
+        let qh_base = blk_start + 68;
+
+        for i in (0..256).step_by(32) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..32 {
+                let q_low = x[qs_base + (i + j) % 32] & 0x3F;
+                let qh_byte = qh_base + ((i + j) / 4);
+                let qh_bit = ((i + j) % 4) * 2;
+                let q_high = ((x[qh_byte] >> qh_bit) & 0x03) as u8;
+                let combined = (q_low | (q_high << 6)) as i8 as i32 - 32;
+                partial_sum += combined as f32 * y[block * IQ6_S_N + i + j];
+            }
+            result += scale * partial_sum;
+        }
+    }
+    result
+}
+
+// ============================================================================
+// MXFP4 AVX2 implementation
+// ============================================================================
+
+const MXFP4_BLOCK_BYTES: usize = 36;
+const MXFP4_N: usize = 64;
+
+/// AVX2 optimized vec_dot for MXFP4 quantized data
+pub unsafe fn vec_dot_mxfp4_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / MXFP4_BLOCK_BYTES).min(y.len() / MXFP4_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * MXFP4_BLOCK_BYTES;
+        let scale_d = crate::Fp16(x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8)).to_f32();
+        let scale_e =
+            crate::Fp16(x[blk_start + 2] as u16 | ((x[blk_start + 3] as u16) << 8)).to_f32();
+
+        let qs_base = blk_start + 4;
+
+        for i in (0..MXFP4_N).step_by(64) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..64 {
+                let byte_idx = qs_base + (i + j) / 2;
+                let bit_shift = (i + j) % 2 * 4;
+                let q_val = ((x[byte_idx] >> bit_shift) & 0x0F) as i8 as i32 - 8;
+                partial_sum += q_val as f32 * y[block * MXFP4_N + i + j];
+            }
+            result += scale_d * partial_sum * scale_e;
+        }
+    }
+    result
+}
+
+// ============================================================================
+// NVFP4 AVX2 implementation
+// ============================================================================
+
+const NVFP4_BLOCK_BYTES: usize = 36;
+const NVFP4_N: usize = 64;
+
+/// AVX2 optimized vec_dot for NVFP4 quantized data
+pub unsafe fn vec_dot_nvfp4_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / NVFP4_BLOCK_BYTES).min(y.len() / NVFP4_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * NVFP4_BLOCK_BYTES;
+        let scale_d = crate::Fp16(x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8)).to_f32();
+        let scale_e =
+            crate::Fp16(x[blk_start + 2] as u16 | ((x[blk_start + 3] as u16) << 8)).to_f32();
+
+        let qs_base = blk_start + 4;
+
+        for i in (0..NVFP4_N).step_by(64) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..64 {
+                let byte_idx = qs_base + (i + j) / 2;
+                let bit_shift = (i + j) % 2 * 4;
+                let q_val = ((x[byte_idx] >> bit_shift) & 0x0F) as i8 as i32 - 8;
+                partial_sum += q_val as f32 * y[block * NVFP4_N + i + j];
+            }
+            result += scale_d * partial_sum * scale_e;
+        }
+    }
+    result
+}

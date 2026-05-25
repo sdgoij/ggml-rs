@@ -1502,6 +1502,88 @@ impl BlockIQ4XS {
     pub const N: usize = 256;
 }
 
+/// IQ5_K quantization block (256 values per block)
+///
+/// IQ5_K is an inverse quantization format that stores 256 elements in 72 bytes.
+/// It uses per-block scaling with additional per-group scales for improved quality.
+///
+/// Block layout:
+/// - `d`: Global scale (16-bit fp16)
+/// - `d_min`: Min value scale (16-bit fp16)
+/// - `scales`: Per-group quantized scales (26 bytes for 8 groups)
+/// - `q1`: Lower 4 bits of quantized values (32 bytes)
+/// - `qh`: Upper 1 bit of quantized values (4 bytes)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct BlockIQ5K {
+    pub d: u16,
+    pub d_min: u16,
+    pub scales: [u8; 26],
+    pub q1: [u8; 32],
+    pub qh: [u8; 4],
+}
+
+unsafe impl Pod for BlockIQ5K {}
+unsafe impl Zeroable for BlockIQ5K {}
+
+impl BlockIQ5K {
+    pub const SIZE: usize = 2 + 2 + 26 + 32 + 4; // = 66
+    pub const N: usize = 256;
+}
+
+impl Default for BlockIQ5K {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            d_min: 0,
+            scales: [0; 26],
+            q1: [0; 32],
+            qh: [0; 4],
+        }
+    }
+}
+
+/// IQ6_S quantization block (256 values per block)
+///
+/// IQ6_S is an inverse quantization format that stores 256 elements in 122 bytes.
+/// It uses 6-bit quantization (values 0-63) with per-block and per-group scaling.
+///
+/// Block layout:
+/// - `d`: Global scale (16-bit fp16)
+/// - `e`: Secondary/exponent scale (16-bit fp16)
+/// - `qs`: Lower 6 bits of quantized values (32 bytes)
+/// - `scales`: Per-group scales (32 bytes for 8 groups)
+/// - `qh`: Upper 2 bits (bitmask, 64 bytes for 256 elements)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct BlockIQ6S {
+    pub d: u16,
+    pub e: u16,
+    pub qs: [u8; 32],
+    pub scales: [u8; 32],
+    pub qh: [u8; 64],
+}
+
+unsafe impl Pod for BlockIQ6S {}
+unsafe impl Zeroable for BlockIQ6S {}
+
+impl BlockIQ6S {
+    pub const SIZE: usize = 2 + 2 + 32 + 32 + 64; // = 132
+    pub const N: usize = 256;
+}
+
+impl Default for BlockIQ6S {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            e: 0,
+            qs: [0; 32],
+            scales: [0; 32],
+            qh: [0; 64],
+        }
+    }
+}
+
 /// Q1_0 quantization block (128 values per block)
 ///
 /// Q1_0 is a simple quantization format that stores only the sign of each value.

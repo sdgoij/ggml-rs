@@ -608,3 +608,159 @@ pub fn vec_dot_iq3_s_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
     }
     result
 }
+
+/// Scalar vec_dot for IQ5_K quantized data with f32
+///
+/// IQ5_K block format (per 256 elements):
+/// - bytes 0-1: d (u16, f16) - global scale
+/// - bytes 2-3: d_min (u16, f16) - min value scale
+/// - bytes 4-29: scales (26 bytes) - per-group quantized scales
+/// - bytes 30-61: q1 (32 bytes) - lower 4 bits of quantized values
+/// - bytes 62-93: qh (32 bytes) - upper 1 bit of quantized values
+/// Total: 94 bytes per block
+const IQ5_K_BLOCK_BYTES: usize = 94;
+const IQ5_K_N: usize = 256;
+
+pub fn vec_dot_iq5_k_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / IQ5_K_BLOCK_BYTES).min(y.len() / IQ5_K_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * IQ5_K_BLOCK_BYTES;
+        let scale_bits = x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let q1_base = blk_start + 30;
+        let qh_base = blk_start + 62;
+
+        // IQ5_K: 5-bit quantization (4 lower bits + 1 upper bit)
+        for i in 0..256 {
+            let q_low = x[q1_base + i % 32] & 0x0F;
+            let qh_byte = qh_base + (i / 8);
+            let qh_bit = i % 8;
+            let q_high = if x[qh_byte] & (1 << qh_bit) != 0 {
+                0x10_u8
+            } else {
+                0_u8
+            };
+            let combined = (q_low | q_high) as i8 as i32 - 16;
+            result += scale * combined as f32 * y[block * IQ5_K_N + i];
+        }
+    }
+    result
+}
+
+/// Scalar vec_dot for IQ6_S quantized data with f32
+///
+/// IQ6_S block format (per 256 elements):
+/// - bytes 0-1: d (u16, f16) - global scale
+/// - bytes 2-3: e (u16, f16) - secondary/exponent scale
+/// - bytes 4-35: qs (32 bytes) - lower 6 bits of quantized values
+/// - bytes 36-67: scales (32 bytes) - per-group scales
+/// - bytes 68-131: qh (64 bytes) - upper 2 bits (bitmask)
+/// Total: 132 bytes per block
+const IQ6_S_BLOCK_BYTES: usize = 132;
+const IQ6_S_N: usize = 256;
+
+pub fn vec_dot_iq6_s_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / IQ6_S_BLOCK_BYTES).min(y.len() / IQ6_S_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * IQ6_S_BLOCK_BYTES;
+        let scale_bits = x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let qs_base = blk_start + 4;
+        let qh_base = blk_start + 68;
+
+        // IQ6_S: 6-bit quantization (6 lower bits + 2 upper bits)
+        for i in 0..256 {
+            let q_low = x[qs_base + i % 32] & 0x3F;
+            let qh_byte = qh_base + (i / 4);
+            let qh_bit = (i % 4) * 2;
+            let q_high = ((x[qh_byte] >> qh_bit) & 0x03) as u8;
+            let combined = (q_low | (q_high << 6)) as i8 as i32 - 32;
+            result += scale * combined as f32 * y[block * IQ6_S_N + i];
+        }
+    }
+    result
+}
+
+/// Scalar vec_dot for MXFP4 quantized data with f32
+///
+/// MXFP4 block format (per 64 elements):
+/// - bytes 0-1: d (u16) - main scale (E4M3 encoded)
+/// - bytes 2-3: e (u16) - exponent scale (E4M3 encoded)
+/// - bytes 4-35: qs (32 bytes) - 4-bit quantized values (2 per byte, packed)
+/// Total: 36 bytes per block
+const MXFP4_BLOCK_BYTES: usize = 36;
+const MXFP4_N: usize = 64;
+
+pub fn vec_dot_mxfp4_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / MXFP4_BLOCK_BYTES).min(y.len() / MXFP4_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * MXFP4_BLOCK_BYTES;
+        let scale_d = crate::Fp16(x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8)).to_f32();
+        let scale_e =
+            crate::Fp16(x[blk_start + 2] as u16 | ((x[blk_start + 3] as u16) << 8)).to_f32();
+
+        let qs_base = blk_start + 4;
+
+        // MXFP4: 4-bit quantization, 2 values per byte
+        for i in 0..MXFP4_N {
+            let byte_idx = qs_base + (i / 2);
+            let bit_shift = (i % 2) * 4;
+            let q_val = ((x[byte_idx] >> bit_shift) & 0x0F) as i8 as i32 - 8;
+            result += scale_d * q_val as f32 * y[block * MXFP4_N + i] * scale_e;
+        }
+    }
+    result
+}
+
+/// Scalar vec_dot for NVFP4 quantized data with f32
+///
+/// NVFP4 block format (per 256 elements):
+/// - bytes 0-1: d (u16) - main scale (E4M3 encoded)
+/// - bytes 2-3: e (u16) - exponent scale (E4M3 encoded)
+/// - bytes 4-35: qs (32 bytes) - 4-bit quantized values (2 per byte, packed)
+/// Total: 36 bytes per block
+const NVFP4_BLOCK_BYTES: usize = 36;
+const NVFP4_N: usize = 64;
+
+pub fn vec_dot_nvfp4_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / NVFP4_BLOCK_BYTES).min(y.len() / NVFP4_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * NVFP4_BLOCK_BYTES;
+        let scale_d = crate::Fp16(x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8)).to_f32();
+        let scale_e =
+            crate::Fp16(x[blk_start + 2] as u16 | ((x[blk_start + 3] as u16) << 8)).to_f32();
+
+        let qs_base = blk_start + 4;
+
+        // NVFP4: 4-bit quantization, 2 values per byte
+        for i in 0..256 {
+            let byte_idx = qs_base + (i / 2);
+            let bit_shift = (i % 2) * 4;
+            let q_val = ((x[byte_idx] >> bit_shift) & 0x0F) as i8 as i32 - 8;
+            result += scale_d * q_val as f32 * y[block * NVFP4_N + i] * scale_e;
+        }
+    }
+    result
+}
