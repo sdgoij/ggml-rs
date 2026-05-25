@@ -8,23 +8,6 @@ use crate::types::*;
 use crate::MEM_ALIGN;
 use std::ffi::c_void;
 
-// ============================================================================
-// FFI bindings for ggml C++ library
-// ============================================================================
-
-#[cfg(feature = "cpu")]
-extern "C" {
-    fn ggml_backend_cpu_init() -> *mut c_void;
-    #[allow(dead_code)]
-    fn ggml_backend_cpu_set_n_threads(backend: *mut c_void, n_threads: i32);
-}
-
-/// Extern functions for the CUDA backend
-#[cfg(feature = "cuda")]
-extern "C" {
-    fn ggml_backend_cuda_init(device_id: i32) -> *mut c_void;
-}
-
 /// Backend buffer type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackendBufferType {
@@ -184,40 +167,30 @@ impl Backend {
         Backend {
             backend_type: BackendType::CPU,
             device_ptr: std::ptr::null_mut(),
-            is_native: true,
+            is_native: false,
             name: "CPU".to_string(),
             guid: [0u8; 16],
         }
     }
 
-    /// Initialize the C++ CPU backend via FFI
-    #[cfg(feature = "cpu")]
-    pub fn cpu_init_native() -> Option<Self> {
-        let ptr = unsafe { ggml_backend_cpu_init() };
-        if ptr.is_null() {
-            return None;
-        }
-        Some(Backend {
+    /// Initialize the Rust CPU backend
+    pub fn cpu_init_rust() -> Self {
+        Backend {
             backend_type: BackendType::CPU,
-            device_ptr: ptr,
-            is_native: true,
-            name: "CPU".to_string(),
+            device_ptr: std::ptr::null_mut(),
+            is_native: false,
+            name: "CPU (Rust)".to_string(),
             guid: [0u8; 16],
-        })
+        }
     }
 
-    /// Initialize the C++ CUDA backend via FFI
-    #[cfg(feature = "cuda")]
-    pub fn cuda_init(device_id: i32) -> Option<Self> {
-        let ptr = unsafe { ggml_backend_cuda_init(device_id) };
-        if ptr.is_null() {
-            return None;
-        }
+    /// Initialize a CUDA backend (stub)
+    pub fn cuda_init(_device_id: i32) -> Option<Self> {
         Some(Backend {
             backend_type: BackendType::CUDA,
-            device_ptr: ptr,
-            is_native: true,
-            name: format!("CUDA:{}", device_id),
+            device_ptr: std::ptr::null_mut(),
+            is_native: false,
+            name: format!("CUDA (stub):{}", _device_id),
             guid: [0u8; 16],
         })
     }
@@ -390,21 +363,6 @@ impl Default for BackendRegistry {
     fn default() -> Self {
         let mut reg = Self::new();
         reg.register(Backend::cpu_init());
-        #[cfg(feature = "cpu")]
-        {
-            if let Some(native) = Backend::cpu_init_native() {
-                // Only register native if it's different from our Rust fallback
-                if !native.name().is_empty() {
-                    reg.register(native);
-                }
-            }
-        }
-        #[cfg(feature = "cuda")]
-        {
-            if let Some(cuda) = Backend::cuda_init(0) {
-                reg.register(cuda);
-            }
-        }
         reg
     }
 }
