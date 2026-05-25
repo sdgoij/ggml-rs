@@ -36,6 +36,7 @@ mod context;
 pub mod custom_ops;
 pub mod gguf;
 mod graph;
+pub mod hbm;
 pub mod ops;
 pub mod quantize;
 mod scheduler;
@@ -48,6 +49,21 @@ pub use allocator::{
     align_up, hash_tensor, min_graph_buffer_size, AllocationError, BufferAddress, DynTallocr,
     FreeBlock, Gallocr, GallocrNodeMapping, LeafAlloc, NodeAlloc, Tallocr, TallocrChunk,
     TensorHash, VBuffer,
+};
+
+// Re-export HBM module
+pub use hbm::HbmBuffer;
+pub use hbm::HbmBufferType;
+pub use hbm::HbmError;
+pub use hbm::HbmMemoryInfo;
+pub use hbm::HbmPool;
+pub use hbm::HbmType;
+pub use hbm::HBM_DEFAULT_ALIGNMENT;
+pub use hbm::HBM_MAX_POOLS;
+pub use hbm::HBM_MIN_ALLOC;
+pub use hbm::{
+    align_up as hbm_align_up, available_system_memory, discover_hbm_types, hbm_memory_info,
+    hbm_memory_info_for_type, num_cores, total_system_memory,
 };
 
 // Re-export scheduler module

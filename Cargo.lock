@@ -101,6 +101,7 @@ dependencies = [
  "bincode",
  "bitflags",
  "bytemuck",
+ "cfg-if",
  "enum-as-inner",
  "libc",
  "log",

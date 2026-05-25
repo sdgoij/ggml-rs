@@ -31,7 +31,8 @@ Port Remaining ggml C++ Code to Rust
 | Backend types | 5 | 6 | 83% |
 | Backend allocator | 9 | 9 | 100% |
 | Backend scheduler | 9 | 9 | 100% |
-| **PLAN tasks completed** | **~89** | **~136** | **~65%** |
+| HBM support | 6 | 6 | 100% |
+| **PLAN tasks completed** | **~95** | **~140** | **~68%** |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -149,8 +150,8 @@ Port Remaining ggml C++ Code to Rust
 #### 6.1 CPU Backend (`ggml-cpu` port)
 - [x] **AMX intrinsics** — Intel AMX matrix extensions for BF16 matmul (*`src/backend/cpu/amx/mod.rs`: AMX-BF16 feature detection, tile matrix operations, runtime dispatch)*
 - [x] **Llamafile SIMD** — integrate llamafile's optimized SIMD kernels (*`src/backend/cpu/llamafile/`: sibling module to `amx`, with AVX2, AVX-512, and NEON optimized kernels with aggressive loop unrolling)*
-- [ ] **Kleidiai** — KLI vectorized quantization kernels
-- [ ] **HBM (High Bandwidth Memory)** — high-bandwidth memory support
+- [ ] **Kleidiai** — KLI vectorized quantization kernels *(skipped for now: no external FFI deps)*
+- [x] **HBM (High Bandwidth Memory)** — high-bandwidth memory support (*`src/hbm/`: HBM buffer types, memory pools, platform-specific memory discovery, aligned allocation)*
 - [ ] **Repack operations** — tensor repacking for optimal cache usage
 - [ ] **Traits** — tensor trait analysis and optimization hints
 - [x] **System info** — CPU feature detection (*`cpu_has_*` functions in `compute.rs`: sse3, ssse3, avx, avx2, fma, avx512, bmi2, f16c, neon, dotprod)*
