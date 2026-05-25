@@ -223,6 +223,78 @@ pub const fn pad(x: usize, n: usize) -> usize {
 }
 
 // ============================================================================
+// Tensor Utility Functions (matching ggml_* API)
+// ============================================================================
+
+/// Check if a tensor is a view of another tensor
+///
+/// Returns true if the tensor was created as a view (has a non-null view_src).
+///
+/// This matches the `ggml_is_view` API from the C implementation.
+pub fn is_view(tensor: &Tensor) -> bool {
+    tensor.is_view()
+}
+
+/// Check if a tensor can be repeated to match another tensor's shape
+///
+/// A tensor can be repeated if for each dimension:
+/// - The dimension size is 1, OR
+/// - The dimension size matches the target
+///
+/// This matches the `ggml_can_repeat` API from the C implementation.
+pub fn can_repeat(tensor: &Tensor, other: &Tensor) -> bool {
+    tensor.can_repeat(other)
+}
+
+/// Check if tensor has the transpose bit set
+///
+/// This matches the `ggml_is_transposed` API from the C implementation.
+pub fn is_transposed(tensor: &Tensor) -> bool {
+    tensor.is_transposed()
+}
+
+/// Check if tensor has the permuted bit set
+///
+/// This matches the `ggml_is_permuted` API from the C implementation.
+pub fn is_permuted(tensor: &Tensor) -> bool {
+    tensor.is_permuted()
+}
+
+/// Get the total number of elements in a tensor
+///
+/// This matches the `ggml_nelements` API from the C implementation.
+pub fn nelements(tensor: &Tensor) -> i64 {
+    tensor.nelements()
+}
+
+/// Check if a tensor is a view of a specific source tensor
+///
+/// Returns true if the tensor is a view whose source matches the given pointer.
+///
+/// This matches the `ggml_is_view_of` API from the C implementation.
+pub fn is_view_of(tensor: &Tensor, source: *mut std::ffi::c_void) -> bool {
+    tensor.is_view_of(source)
+}
+
+/// Check if leading dimensions (0..k) are contiguous
+///
+/// This checks if the first k dimensions have contiguous strides.
+///
+/// This matches the `ggml_is_leading_contiguous` API from the C implementation.
+pub fn is_leading_contiguous(tensor: &Tensor, k: usize) -> bool {
+    tensor.is_leading_contiguous(k)
+}
+
+/// Check if dimensions up to k are contiguous
+///
+/// This is a generic version of `is_contiguous_1`/`is_contiguous_2` for arbitrary k.
+///
+/// This matches the `ggml_is_contiguous_dim_k` API from the C implementation.
+pub fn is_contiguous_dim_k(tensor: &Tensor, k: usize) -> bool {
+    tensor.is_contiguous_dim_k(k)
+}
+
+// ============================================================================
 // Time functions (platform-specific)
 // ============================================================================
 

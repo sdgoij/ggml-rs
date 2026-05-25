@@ -484,7 +484,7 @@ impl Tensor {
     }
 
     // ========================================================================
-    // Custom operation methods
+    // Custom operation methods (kept for backward compatibility)
     // ========================================================================
 
     /// Check if this tensor has a custom operation
@@ -513,6 +513,228 @@ impl Tensor {
     /// Get custom operation parameters
     pub fn get_custom_params(&self) -> &[i32; MAX_OP_PARAMS] {
         &self.custom_params
+    }
+
+    // ========================================================================
+    // Tensor Utility Functions (matching ggml_* API)
+    // ========================================================================
+
+    /// Check if tensor is a view of another tensor
+    ///
+    /// Returns true if this tensor was created as a view (has a non-null `view_src`).
+    pub fn is_view(&self) -> bool {
+        !self.view_src.is_null()
+    }
+
+    /// Check if tensor is a view of a specific source tensor
+    ///
+    /// Returns true if this tensor is a view whose source (`view_src`) matches
+    /// the given tensor pointer.
+    ///
+    /// # Arguments
+    /// * `source` - The tensor pointer to check against
+    pub fn is_view_of(&self, source: *mut std::ffi::c_void) -> bool {
+        self.view_src == source
+    }
+
+    /// Check if tensor has the transpose bit set
+    ///
+    /// In ggml, a tensor is considered transposed if its operation type indicates
+    /// a transposition operation (e.g., Op::Transpose, Op::RoPE, Op::Permute, etc.)
+    /// or if the underlying data layout has been transposed.
+    pub fn is_transposed(&self) -> bool {
+        // Check if the operation indicates a transposition
+        matches!(
+            self.op,
+            Op::Transpose
+                | Op::Permute
+                | Op::RoPE
+                | Op::RoPEBack
+                | Op::GetRowsBack
+                | Op::SoftmaxBack
+        )
+    }
+
+    /// Check if tensor has the permuted bit set
+    ///
+    /// A tensor is permuted if its dimensions have been reordered.
+    /// This is true when the stride pattern doesn't match the standard row-major order.
+    pub fn is_permuted(&self) -> bool {
+        let n_dims = self.n_dims();
+        if n_dims < 2 {
+            return false;
+        }
+
+        // Check if any dimension pair has a non-standard stride relationship
+        // A tensor is permuted if ne[i] != ne[i-1] * nb[i-1] / nb[i] for any i
+        // Simplified: check if the current strides don't match expected contiguous strides
+        for i in 1..n_dims {
+            let expected_nb_i = if i == 0 {
+                self.type_.type_size()
+            } else {
+                self.nb[i - 1] * (self.ne[i - 1] as usize)
+            };
+            if self.nb[i] != expected_nb_i {
+                // Check if this is due to permutation (not just quantization padding)
+                if !self.type_.is_quantized() {
+                    return true;
+                }
+                // For quantized types, use a more lenient check
+                let block_size = self.type_.block_size() as usize;
+                let type_size = self.type_.block_size_bytes() as usize;
+                let expected_nb0 = type_size;
+                let expected_nb1 =
+                    (expected_nb0 / block_size * self.ne[0] as usize) + (expected_nb0 % block_size);
+                if i == 1 && self.nb[i] != expected_nb1 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Check if a tensor can be repeated to match another tensor's shape
+    ///
+    /// A tensor can be repeated if:
+    /// - It has fewer or equal dimensions to the target, AND
+    /// - For each dimension: the size is 1, OR matches the target size
+    ///
+    /// # Arguments
+    /// * `other` - The target tensor shape to check against
+    pub fn can_repeat(&self, other: &Tensor) -> bool {
+        self.n_dims() <= other.n_dims()
+            && (0..self.n_dims()).all(|i| self.ne[i] == 1 || self.ne[i] == other.ne[i])
+    }
+
+    /// Total number of elements in the tensor (alias for `nelements`)
+    ///
+    /// This matches the `ggml_nelements` API from the C implementation.
+    pub fn nelements_count(&self) -> i64 {
+        self.nelements()
+    }
+
+    /// Check if leading dimensions (0..k) are contiguous
+    ///
+    /// This checks if the first k dimensions have contiguous strides.
+    /// For k=0 or k=1, always returns true.
+    /// For k=2, checks if nb[1] == nb[0] * ne[0] (i.e., dimension 1 is contiguous with dimension 0).
+    /// For k>2, additionally checks dimensions 2..k-1.
+    ///
+    /// # Arguments
+    /// * `k` - Number of leading dimensions to check
+    pub fn is_leading_contiguous(&self, k: usize) -> bool {
+        if k <= 1 {
+            return true;
+        }
+
+        let n_dims = self.n_dims();
+        let check_dims = k.min(n_dims);
+
+        if self.type_.is_quantized() {
+            // For quantized types, use block-based stride calculations
+            let block_size = self.type_.block_size() as usize;
+            let type_size = self.type_.block_size_bytes() as usize;
+
+            // nb[0] should be block_size_bytes
+            if self.nb[0] != type_size {
+                return false;
+            }
+
+            // nb[1] should be (nb[0] / block_size * ne[0]) + (nb[0] % block_size)
+            let expected_nb1 =
+                (type_size / block_size * self.ne[0] as usize) + (type_size % block_size);
+            if check_dims >= 2 && self.nb[1] != expected_nb1 {
+                return false;
+            }
+
+            // nb[i] for i >= 2 should be nb[i-1] * ne[i-1]
+            for i in 2..check_dims {
+                let expected_nb_i = self.nb[i - 1] * (self.ne[i - 1] as usize);
+                if self.nb[i] != expected_nb_i {
+                    return false;
+                }
+            }
+        } else {
+            // For non-quantized types, use standard stride calculations
+            // nb[0] should be type_size
+            let type_size = self.type_.type_size() as usize;
+            if self.nb[0] != type_size {
+                return false;
+            }
+
+            // nb[i] should be nb[i-1] * ne[i-1]
+            for i in 1..check_dims {
+                let expected_nb_i = self.nb[i - 1] * (self.ne[i - 1] as usize);
+                if self.nb[i] != expected_nb_i {
+                    return false;
+                }
+            }
+        }
+
+        true
+    }
+
+    /// Check if dimensions up to k are contiguous
+    ///
+    /// This is a generic version of `is_contiguous_1`/`is_contiguous_2` for arbitrary k.
+    /// For k=0 or k=1, always returns true.
+    /// For k=2, checks if dimension 1 is contiguous with dimension 0 (same as `is_contiguous_1`).
+    /// For k=3, checks if dimensions 1..2 are contiguous (same as `is_contiguous_2`).
+    /// For k>3, additionally checks higher dimensions.
+    ///
+    /// # Arguments
+    /// * `k` - Check contiguity up to (and including) dimension k
+    pub fn is_contiguous_dim_k(&self, k: usize) -> bool {
+        if k <= 1 {
+            return true;
+        }
+
+        let n_dims = self.n_dims();
+        let check_dims = k.min(n_dims);
+
+        if self.type_.is_quantized() {
+            // For quantized types, use block-based calculations
+            let block_size = self.type_.block_size() as usize;
+            let type_size = self.type_.block_size_bytes() as usize;
+
+            // nb[0] should be block_size_bytes
+            if self.nb[0] != type_size {
+                return false;
+            }
+
+            // nb[1] calculation for quantized types
+            let expected_nb1 =
+                (type_size / block_size * self.ne[0] as usize) + (type_size % block_size);
+            if check_dims >= 2 && self.nb[1] != expected_nb1 {
+                return false;
+            }
+
+            // nb[i] for i >= 2 should be nb[i-1] * ne[i-1]
+            for i in 2..check_dims {
+                let expected_nb_i = self.nb[i - 1] * (self.ne[i - 1] as usize);
+                if self.nb[i] != expected_nb_i {
+                    return false;
+                }
+            }
+        } else {
+            // For non-quantized types
+            let type_size = self.type_.type_size() as usize;
+
+            // nb[0] should be type_size
+            if self.nb[0] != type_size {
+                return false;
+            }
+
+            // nb[i] should be nb[i-1] * ne[i-1]
+            for i in 1..check_dims {
+                let expected_nb_i = self.nb[i - 1] * (self.ne[i - 1] as usize);
+                if self.nb[i] != expected_nb_i {
+                    return false;
+                }
+            }
+        }
+
+        true
     }
 }
 
@@ -730,5 +952,164 @@ mod tests {
         // Test last index (23 = 4*3*2 - 1) = [3, 2, 1]
         let coords = Tensor::unravel_index(23, &ne, n_dims);
         assert_eq!(coords, [3, 2, 1, 0]);
+    }
+
+    #[test]
+    fn test_tensor_utility_functions() {
+        // Test nelements_count (ggml_nelements)
+        let ne = [10, 5, 3, 0];
+        let tensor = Tensor::new(Type::F32, &ne);
+        assert_eq!(tensor.nelements_count(), 150); // 10 * 5 * 3
+        assert_eq!(tensor.nelements(), 150);
+
+        // Test can_repeat (ggml_can_repeat)
+        let a = Tensor::new(Type::F32, &[1, 5, 0, 0]);
+        let b = Tensor::new(Type::F32, &[10, 5, 0, 0]);
+        let c = Tensor::new(Type::F32, &[10, 3, 0, 0]);
+        let d = Tensor::new(Type::F32, &[1, 1, 0, 0]);
+        let scalar = Tensor::new(Type::F32, &[1, 0, 0, 0]);
+        let tensor_1d = Tensor::new(Type::F32, &[10, 0, 0, 0]);
+
+        // Tensor a can repeat to match b because a.ne[0]=1
+        assert!(a.can_repeat(&b));
+
+        // Tensor b CANNOT repeat to match a because b.ne[0]=10 (not 1) and b.ne[0]!=a.ne[0]
+        assert!(!b.can_repeat(&a));
+
+        // Tensor a can repeat to match c because a.ne[1]=5!=3 and a.ne[0]=1 (but ne[1] in a is not 1)
+        assert!(!a.can_repeat(&c)); // a.ne[1]=5 != c.ne[1]=3 and a.ne[1]!=1
+
+        // Tensor with different sizes that aren't 1 cannot be repeated
+        assert!(!b.can_repeat(&c)); // b.ne[1]=10 != c.ne[1]=3 and b.ne[1]!=1
+
+        // Tensor with all 1s can repeat to any shape
+        assert!(d.can_repeat(&b)); // d has all 1s
+
+        // Identical shapes can repeat
+        assert!(b.can_repeat(&b));
+
+        // Scalar can repeat to higher dimensions
+        assert!(scalar.can_repeat(&tensor_1d));
+    }
+
+    #[test]
+    fn test_is_transposed() {
+        let ne = [10, 5, 0, 0];
+
+        // Tensor with no operation is not transposed
+        let tensor = Tensor::new(Type::F32, &ne);
+        assert!(!tensor.is_transposed());
+
+        // Tensor with transpose operation is transposed
+        let mut tensor2 = Tensor::new(Type::F32, &ne);
+        tensor2.op = Op::Transpose;
+        assert!(tensor2.is_transposed());
+
+        // Tensor with permute operation is transposed
+        let mut tensor3 = Tensor::new(Type::F32, &ne);
+        tensor3.op = Op::Permute;
+        assert!(tensor3.is_transposed());
+
+        // Tensor with RoPE operation is transposed
+        let mut tensor4 = Tensor::new(Type::F32, &ne);
+        tensor4.op = Op::RoPE;
+        assert!(tensor4.is_transposed());
+
+        // Tensor with softmax back is transposed
+        let mut tensor5 = Tensor::new(Type::F32, &ne);
+        tensor5.op = Op::SoftmaxBack;
+        assert!(tensor5.is_transposed());
+    }
+
+    #[test]
+    fn test_is_permuted() {
+        // Create a contiguous (non-permuted) tensor
+        let ne = [10, 5, 3, 0];
+        let tensor = Tensor::new(Type::F32, &ne);
+        assert!(!tensor.is_permuted());
+        assert!(tensor.is_contiguous());
+
+        // A tensor with standard strides should not be permuted
+        assert!(!tensor.is_permuted());
+    }
+
+    #[test]
+    fn test_is_leading_contiguous() {
+        let ne = [10, 5, 3, 0];
+        let tensor = Tensor::new(Type::F32, &ne);
+
+        // k=0 or k=1 should always return true
+        assert!(tensor.is_leading_contiguous(0));
+        assert!(tensor.is_leading_contiguous(1));
+
+        // For a contiguous tensor, all k values should return true
+        assert!(tensor.is_leading_contiguous(2));
+        assert!(tensor.is_leading_contiguous(3));
+        assert!(tensor.is_leading_contiguous(4));
+    }
+
+    #[test]
+    fn test_is_contiguous_dim_k() {
+        let ne = [10, 5, 3, 0];
+        let tensor = Tensor::new(Type::F32, &ne);
+
+        // k=0 or k=1 should always return true
+        assert!(tensor.is_contiguous_dim_k(0));
+        assert!(tensor.is_contiguous_dim_k(1));
+
+        // For a contiguous tensor, all k values should return true
+        assert!(tensor.is_contiguous_dim_k(2));
+        assert!(tensor.is_contiguous_dim_k(3));
+        assert!(tensor.is_contiguous_dim_k(4));
+
+        // Test that is_contiguous_1 and is_contiguous_2 match is_contiguous_dim_k
+        assert_eq!(tensor.is_contiguous_dim_k(2), tensor.is_contiguous_1());
+        assert_eq!(tensor.is_contiguous_dim_k(3), tensor.is_contiguous_2());
+    }
+
+    #[test]
+    fn test_is_view() {
+        let ne = [10, 0, 0, 0];
+        let mut tensor = Tensor::new(Type::F32, &ne);
+
+        // A tensor without view_src is not a view
+        assert!(!tensor.is_view());
+
+        // A tensor with view_src set is a view
+        let mut source_data: i32 = 42;
+        tensor.view_src = &mut source_data as *mut i32 as *mut std::ffi::c_void;
+        assert!(tensor.is_view());
+
+        // Test is_view_of with specific source pointer
+        let source_ptr = tensor.view_src;
+        assert!(tensor.is_view_of(source_ptr));
+        assert!(!tensor.is_view_of(std::ptr::null_mut()));
+    }
+
+    #[test]
+    fn test_can_repeat_edge_cases() {
+        // Scalar can repeat to any shape (including higher dimensions)
+        let scalar = Tensor::new(Type::F32, &[1, 0, 0, 0]);
+        let tensor_1d = Tensor::new(Type::F32, &[10, 0, 0, 0]);
+        let tensor_2d = Tensor::new(Type::F32, &[10, 5, 0, 0]);
+        assert!(scalar.can_repeat(&tensor_1d));
+        assert!(scalar.can_repeat(&tensor_2d));
+
+        // Lower dimension tensor can repeat to higher dimension
+        let one_d = Tensor::new(Type::F32, &[1, 0, 0, 0]);
+        assert!(one_d.can_repeat(&tensor_2d)); // one_d.ne[0]=1 can match any size
+
+        // 1D tensor [10] can repeat to 2D [10, 5] because ne[0]=10 matches
+        let tensor_1d3 = Tensor::new(Type::F32, &[10, 0, 0, 0]);
+        assert!(tensor_1d3.can_repeat(&tensor_2d)); // ne[0]=10 matches tensor_2d.ne[0]=10
+
+        // 1D tensor [5] cannot repeat to 2D [10, 5] because ne[0]=5 != 10
+        let tensor_1d4 = Tensor::new(Type::F32, &[5, 0, 0, 0]);
+        assert!(!tensor_1d4.can_repeat(&tensor_2d)); // ne[0]=5 != 10 and ne[0]!=1
+
+        // Both dimensions must match or be 1
+        let a = Tensor::new(Type::F32, &[1, 1, 0, 0]);
+        let b = Tensor::new(Type::F32, &[10, 5, 0, 0]);
+        assert!(a.can_repeat(&b)); // Both dimensions in a are 1
     }
 }

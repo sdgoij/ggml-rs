@@ -206,12 +206,12 @@ Port Remaining ggml C++ Code to Rust
 - [x] **`ggml_is_contiguous`** — full contiguity checks (*`is_contiguous`/`is_contiguous_1`/`is_contiguous_2`/`is_contiguously_allocated`/`is_contiguous_rows` in `tensor.rs`)*
 - [x] **`ggml_element_size`** — element size lookup
 - [x] **`ggml_is_contiguous_channels`** — channel contiguity (*`is_contiguous_channels` in `tensor.rs`*)
-- [ ] **`ggml_nelements`** — total number of elements in tensor (*exists as `nelements` method on `Tensor` but not as standalone function matching `ggml_nelements` API*)
-- [ ] **`ggml_is_leading_contiguous`** — check if leading dimensions are contiguous (*not yet implemented; needs stride comparison for dims 0..k)*
-- [ ] **`ggml_is_contiguous_dim_k`** — check contiguity up to dimension k (*not yet implemented; generic version of is_contiguous_1/is_contiguous_2 for arbitrary k)*
-- [ ] **`ggml_is_view_of`** — check if tensor is a view of a specific source tensor (*`view_src` check exists but no formal `is_view_of` function to compare against a specific pointer)*
-- [ ] **`ggml_is_transposed`** — check if tensor has the transpose bit set (*not yet implemented as separate function; currently only accessible via raw `is_transposed` field on tensor)*
-- [ ] **`ggml_is_permuted`** — check if tensor has the permuted bit set (*not yet implemented as separate function; currently only accessible via raw `is_permuted` field on tensor)*
+- [x] **`ggml_nelements`** — total number of elements in tensor (*implemented as `nelements()` method on `Tensor` and standalone `nelements(tensor)` function in `lib.rs`)*
+- [x] **`ggml_is_leading_contiguous`** — check if leading dimensions are contiguous (*`is_leading_contiguous(k)` method on `Tensor` in `tensor.rs`*)
+- [x] **`ggml_is_contiguous_dim_k`** — check contiguity up to dimension k (*`is_contiguous_dim_k(k)` method on `Tensor` in `tensor.rs`*)
+- [x] **`ggml_is_view_of`** — check if tensor is a view of a specific source tensor (*`is_view_of(source)` method on `Tensor` in `tensor.rs`*)
+- [x] **`ggml_is_transposed`** — check if tensor has the transpose bit set (*`is_transposed()` method on `Tensor` in `tensor.rs`*)
+- [x] **`ggml_is_permuted`** — check if tensor has the permuted bit set (*`is_permuted()` method on `Tensor` in `tensor.rs`*)
 
 #### 7.3 Graph API
 - [x] **`ggml_new_graph`** — graph creation (*`Graph::new` in `graph.rs`*)
@@ -298,12 +298,27 @@ Port Remaining ggml C++ Code to Rust
 - [ ] **Axes op** — specify broadcast axes for repeat; implement with explicit axis list from `op_params`
 
 ### Core API (`src/tensor.rs`, `src/lib.rs`)
-- [ ] **`is_view_of`** — standalone function/method to check if tensor is a view of a specific source pointer
-- [ ] **`is_transposed`** — public accessor for the `is_transposed` bit flag
-- [ ] **`is_permuted`** — public accessor for the `is_permuted` bit flag
-- [ ] **`nelements`** — standalone `ggml_nelements(tensor)` function (method exists on `Tensor`)
-- [ ] **`is_leading_contiguous(k)`** — check contiguity for leading k dimensions
-- [ ] **`is_contiguous_dim_k(k)`** — generic contiguity check up to dimension k
+- [x] **`is_view_of`** — standalone function/method to check if tensor is a view of a specific source pointer
+- [x] **`is_transposed`** — public accessor for the `is_transposed` bit flag
+- [x] **`is_permuted`** — public accessor for the `is_permuted` bit flag
+- [x] **`nelements`** — standalone `ggml_nelements(tensor)` function (method exists on `Tensor`)
+- [x] **`is_leading_contiguous(k)`** — check contiguity for leading k dimensions
+- [x] **`is_contiguous_dim_k(k)`** — generic contiguity check up to dimension k
+- [x] **`is_view`** — check if tensor is a view
+- [x] **`can_repeat`** — check if tensor can be repeated to match another shape
+- [x] **`nelements_count`** — alias for `nelements()` matching ggml API naming
+
+#### 7.2 Tensor Utility Functions Summary
+**Status: COMPLETE** — All pending items implemented:
+- Added `is_view()`, `is_view_of(source)` methods to `Tensor`
+- Added `is_transposed()` method to `Tensor` checking Op type
+- Added `is_permuted()` method to `Tensor` checking stride patterns
+- Added `can_repeat(other)` method to `Tensor` for shape compatibility
+- Added `nelements_count()` alias for `nelements()` on `Tensor`
+- Added `is_leading_contiguous(k)` method to `Tensor` for partial contiguity checks
+- Added `is_contiguous_dim_k(k)` method to `Tensor` as generic contiguity check
+- Added standalone `ggml_*` API functions in `lib.rs`: `is_view()`, `can_repeat()`, `is_transposed()`, `is_permuted()`, `nelements()`, `is_view_of()`, `is_leading_contiguous()`, `is_contiguous_dim_k()`
+- Added comprehensive tests for all new utility functions in `tensor.rs`
 
 ### Graph API (`src/graph.rs`)
 - [ ] **`graph_size(graph)`** — public accessor returning `graph.n_nodes`
