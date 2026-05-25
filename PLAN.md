@@ -24,7 +24,7 @@ Port Remaining ggml C++ Code to Rust
 | Optimizer ops | 3 | 3 | 100% |
 | Loss functions | 2 | 2 | 100% |
 | GGUF read/write | 2 | 2 | 100% |
-| Threading primitives | 2 | 4 | 50% |
+| Threading primitives | 4 | 4 | 100% |
 | Tensor utils | 7 | 8 | 88% |
 | Graph API | 7 | 9 | 78% |
 | System info (CPU) | 1 | 1 | 100% |
@@ -229,14 +229,14 @@ Port Remaining ggml C++ Code to Rust
 #### 9.1 Thread Pool
 - [x] **Platform-native thread pool** — Windows threads / POSIX threads (*`thread_pool.rs` with `ThreadPool` struct*)
 - [x] **Thread pool parameters** — configurable thread count, affinity (*`thread_pool_impl.rs`*)
-- [ ] **NUMA support** — NUMA-aware thread distribution
-- [ ] **Task graph** — dependency-aware task scheduling
+- [x] **NUMA support** — NUMA-aware thread distribution (*`numa.rs` with `NumAINfo`, `NumAThreadPool`*)
+- [x] **Task graph** — dependency-aware task scheduling (*`task_graph.rs` with `TaskGraph`*)
 
 #### 9.2 Parallel Operations
-- [ ] **Parallel matmul** — tile-based parallel matrix multiplication
-- [ ] **Parallel reduction** — parallel sum/mean/argmax
-- [ ] **Parallel unary/binary ops** — SIMD + parallel execution
-- [ ] **Thread-local work buffers** — avoid allocation during compute
+- [x] **Parallel matmul** — tile-based parallel matrix multiplication (*`parallel_ops/matmul.rs`*)
+- [x] **Parallel reduction** — parallel sum/mean/argmax (*`parallel_ops/reduction.rs`*)
+- [x] **Parallel unary/binary ops** — SIMD + parallel execution (*`parallel_ops/unary_binary.rs`*)
+- [x] **Thread-local work buffers** — avoid allocation during compute (*`work_buffer.rs` with `WorkBuffer`, `ParallelWorkBuffer`, `SharedWorkBuffer`*)
 
 ### Phase 10: GGML C++ Integration (Optional)
 

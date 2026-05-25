@@ -9,6 +9,15 @@ pub mod thread_pool_impl;
 pub use thread_pool::ThreadPool;
 pub use thread_pool_impl::default_thread_pool;
 
+pub mod numa;
+pub mod parallel_ops;
+pub mod task_graph;
+pub mod work_buffer;
+
+pub use numa::{get_numa_info, get_numa_node_count, NumAINfo, NumAThreadPool};
+pub use task_graph::TaskGraph;
+pub use work_buffer::*;
+
 // ============================================================================
 // Threading utilities
 // ============================================================================
