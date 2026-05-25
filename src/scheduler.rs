@@ -7,7 +7,7 @@
 //!
 //! # Example
 //!
-//! ```ignore
+//! ```rust,no_run
 //! use ggml_rs::{Scheduler, Backend};
 //!
 //! let backends = vec![Backend::cpu_init()];

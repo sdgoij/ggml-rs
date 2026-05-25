@@ -13,12 +13,8 @@
 //!
 //! ## Usage
 //!
-//! The module is automatically used when executing BF16 matrix multiplications:
-//!
-//! ```ignore
-//! // When AMX-BF16 is available, it's used automatically
-//! execute_mul_mat(dst, src0, src1);
-//! ```
+//! The module is automatically used when executing BF16 matrix multiplications.
+//! When AMX-BF16 is available at runtime, the AMX path is taken automatically.
 //!
 //! ## Implementation Details
 //!

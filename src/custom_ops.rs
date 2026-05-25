@@ -17,15 +17,20 @@
 //! # Usage Example
 //!
 //! ```ignore
-//! use ggml_rs::custom_ops::{CustomOp, CustomOp1, CustomOp2, CustomOp3};
+//! use ggml_rs::custom_ops::CustomOp1;
+//! use ggml_rs::Tensor;
 //!
-//! // Define a custom operation function
-//! fn my_op(dst: &mut Tensor, src0: &Tensor, _thread: usize) {
+//! // Define a custom operation function (raw pointer signature)
+//! extern "C" fn my_op(
+//!     dst: *mut std::ffi::c_void,
+//!     src: *const std::ffi::c_void,
+//!     thread: usize,
+//! ) {
 //!     // Custom computation here
 //! }
 //!
-//! // Create a custom operation
-//! let custom = CustomOp1::new(my_op);
+//! // CustomOp1 is a type alias for the function pointer type
+//! let _: CustomOp1 = my_op;
 //! ```
 
 /// Function type for single-source custom operations.

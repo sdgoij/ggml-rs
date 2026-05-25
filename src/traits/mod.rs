@@ -20,8 +20,9 @@
 //! ```ignore
 //! use ggml_rs::traits::TensorTraits;
 //! use ggml_rs::types::Type;
+//! use ggml_rs::Tensor;
 //!
-//! let tensor = /* ... */;
+//! let tensor = Tensor::new(Type::F32, &[128, 128, 0, 0]);
 //! let traits = TensorTraits::analyze(&tensor);
 //!
 //! if traits.is_compute_optimized() {
@@ -33,8 +34,12 @@
 //!
 //! ```ignore
 //! use ggml_rs::traits::BatchAnalysis;
+//! use ggml_rs::Tensor;
+//! use ggml_rs::types::Type;
 //!
-//! let tensors: Vec<&Tensor> = /* ... */;
+//! let t1 = Tensor::new(Type::F32, &[256, 256, 0, 0]);
+//! let t2 = Tensor::new(Type::F32, &[512, 128, 0, 0]);
+//! let tensors: Vec<&Tensor> = vec![&t1, &t2];
 //! let analysis = BatchAnalysis::analyze_tensors(&tensors);
 //!
 //! for rec in analysis.recommendations() {
