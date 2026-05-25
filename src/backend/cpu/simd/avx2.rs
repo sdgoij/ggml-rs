@@ -279,3 +279,398 @@ pub unsafe fn vec_dot_q8_0_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
     }
     result
 }
+
+// ============================================================================
+// K-series quantized vec_dot (AVX2)
+// ============================================================================
+
+const Q2_K_BLOCK_BYTES: usize = 86;
+const Q2_K_N: usize = 256;
+
+pub unsafe fn vec_dot_q2_k_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / Q2_K_BLOCK_BYTES).min(y.len() / Q2_K_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * Q2_K_BLOCK_BYTES;
+        let scale_bits = x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let s0 = (x[blk_start + 4] & 0x0F) as f32;
+        let s1 = ((x[blk_start + 4] >> 4) & 0x0F) as f32;
+        let s2 = (x[blk_start + 5] & 0x0F) as f32;
+        let s3 = ((x[blk_start + 5] >> 4) & 0x0F) as f32;
+        let scales = [s0, s1, s2, s3];
+
+        let qs_base = blk_start + 16;
+
+        for sb in 0..4 {
+            let sb_offset = sb * 64;
+            let scale_factor = scales[sb];
+            let scale_vec = _mm256_set1_ps(scale * scale_factor);
+
+            for j in (0..64).step_by(8) {
+                let mut result_vec = _mm256_setzero_ps();
+
+                for k in 0..4 {
+                    let q_byte = x[qs_base + sb * 64 + j + k];
+                    let q_low = _mm256_set1_ps(((q_byte & 0x03) as i32 + 1) as f32);
+                    let q_high = _mm256_set1_ps((((q_byte >> 2) & 0x03) as i32 + 1) as f32);
+
+                    let y_vec = _mm256_loadu_ps(&y[block * Q2_K_N + sb_offset + j + k]);
+                    let y_vec2 = _mm256_loadu_ps(&y[block * Q2_K_N + sb_offset + j + k + 4]);
+
+                    result_vec = _mm256_add_ps(
+                        result_vec,
+                        _mm256_mul_ps(q_low, _mm256_mul_ps(scale_vec, y_vec)),
+                    );
+                    result_vec = _mm256_add_ps(
+                        result_vec,
+                        _mm256_mul_ps(q_high, _mm256_mul_ps(scale_vec, y_vec2)),
+                    );
+                }
+
+                let mut res: [f32; 8] = [0.0; 8];
+                _mm256_storeu_ps(res.as_mut_ptr(), result_vec);
+                for k in 0..8 {
+                    result += res[k];
+                }
+
+                let mut result_vec2 = _mm256_setzero_ps();
+
+                for k in 0..4 {
+                    let q_byte = x[qs_base + sb * 64 + j + 4 + k];
+                    let q_low = _mm256_set1_ps(((q_byte & 0x03) as i32 + 1) as f32);
+                    let q_high = _mm256_set1_ps((((q_byte >> 2) & 0x03) as i32 + 1) as f32);
+
+                    let y_vec = _mm256_loadu_ps(&y[block * Q2_K_N + sb_offset + j + 64 + k]);
+                    let y_vec2 = _mm256_loadu_ps(&y[block * Q2_K_N + sb_offset + j + k + 68]);
+
+                    result_vec2 = _mm256_add_ps(
+                        result_vec2,
+                        _mm256_mul_ps(q_low, _mm256_mul_ps(scale_vec, y_vec)),
+                    );
+                    result_vec2 = _mm256_add_ps(
+                        result_vec2,
+                        _mm256_mul_ps(q_high, _mm256_mul_ps(scale_vec, y_vec2)),
+                    );
+                }
+
+                let mut res2: [f32; 8] = [0.0; 8];
+                _mm256_storeu_ps(res2.as_mut_ptr(), result_vec2);
+                for k in 0..8 {
+                    result += res2[k];
+                }
+            }
+        }
+    }
+    result
+}
+
+const Q3_K_BLOCK_BYTES: usize = 106;
+const Q3_K_N: usize = 256;
+
+pub unsafe fn vec_dot_q3_k_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / Q3_K_BLOCK_BYTES).min(y.len() / Q3_K_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * Q3_K_BLOCK_BYTES;
+        let scale_bits = x[blk_start + 102] as u16 | ((x[blk_start + 103] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let grid_base = blk_start + 6;
+        let qs_base = blk_start + 38;
+
+        for sb in 0..8 {
+            let sb_offset = sb * 32;
+            let grid_byte = grid_base + sb;
+            let mask0 = 1u32 << ((grid_byte >> 6) & 3);
+            let mask1 = 1u32 << (1 + ((grid_byte >> 6) & 3));
+
+            for j in 0..32 {
+                let q_byte = qs_base + sb * 8 + j;
+                let q_low = x[q_byte] & 0x0F;
+                let q_high = (x[q_byte] >> 4) & 0x0F;
+
+                let x0 = (q_low as u32 ^ ((mask0 >> j) & 1) * 4) as i32 - 32;
+                let x1 = (q_high as u32 ^ ((mask1 >> j) & 1) * 4) as i32 - 32;
+
+                result += scale * x0 as f32 * y[block * Q3_K_N + sb_offset + j];
+                result += scale * x1 as f32 * y[block * Q3_K_N + sb_offset + j + 32];
+            }
+        }
+    }
+    result
+}
+
+const Q4_K_BLOCK_BYTES: usize = 74;
+const Q4_K_N: usize = 256;
+
+pub unsafe fn vec_dot_q4_k_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / Q4_K_BLOCK_BYTES).min(y.len() / Q4_K_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * Q4_K_BLOCK_BYTES;
+        let scale_bits = x[blk_start + 68] as u16 | ((x[blk_start + 69] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let qs_base = blk_start + 42;
+
+        for sb in 0..8 {
+            let sb_offset = sb * 32;
+
+            // Process 4 bytes at a time (8 elements)
+            for j in (0..32).step_by(4) {
+                let mut partial0 = [0.0f32; 4];
+                let mut partial1 = [0.0f32; 4];
+
+                for k in 0..4 {
+                    let q_byte = x[qs_base + sb * 4 + j + k];
+                    let q_low = ((q_byte & 0x0F) as i32 - 8) as f32;
+                    let q_high = (((q_byte >> 4) & 0x0F) as i32 - 8) as f32;
+
+                    partial0[k] = q_low * y[block * Q4_K_N + sb_offset + j + k];
+                    partial1[k] = q_high * y[block * Q4_K_N + sb_offset + j + k + 32];
+                }
+
+                result += partial0.iter().sum::<f32>() * scale;
+                result += partial1.iter().sum::<f32>() * scale;
+            }
+        }
+    }
+    result
+}
+
+const Q5_K_BLOCK_BYTES: usize = 74;
+const Q5_K_N: usize = 256;
+
+pub unsafe fn vec_dot_q5_k_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / Q5_K_BLOCK_BYTES).min(y.len() / Q5_K_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * Q5_K_BLOCK_BYTES;
+        let scale_bits = x[blk_start + 68] as u16 | ((x[blk_start + 69] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let q1_base = blk_start + 38;
+        let qh_base = blk_start + 70;
+
+        for sb in 0..8 {
+            let sb_offset = sb * 32;
+
+            for j in 0..32 {
+                let q_low = x[q1_base + sb * 4 + j] & 0x0F;
+                let qh_byte = qh_base + (j / 8);
+                let qh_bit = j % 8;
+
+                let q_high = if qh_byte < x.len() && ((x[qh_byte] >> qh_bit) & 1) != 0 {
+                    q_low | 0x10
+                } else {
+                    q_low
+                };
+                let val0 = (q_high as i32) - 16;
+
+                let q_high1 = ((x[q1_base + sb * 4 + j] >> 4) as u8)
+                    | (if qh_byte + 1 < x.len() && (((x[qh_byte + 1] >> qh_bit) & 1) != 0) {
+                        0x10_u8
+                    } else {
+                        0_u8
+                    });
+                let val1 = (q_high1 as i32) - 16;
+
+                result += scale * val0 as f32 * y[block * Q5_K_N + sb_offset + j];
+                result += scale * val1 as f32 * y[block * Q5_K_N + sb_offset + j + 32];
+            }
+        }
+    }
+    result
+}
+
+const Q6_K_BLOCK_BYTES: usize = 138;
+const Q6_K_N: usize = 256;
+
+pub unsafe fn vec_dot_q6_k_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / Q6_K_BLOCK_BYTES).min(y.len() / Q6_K_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * Q6_K_BLOCK_BYTES;
+        let scale_bits = x[blk_start + 38] as u16 | ((x[blk_start + 39] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let q1_base = blk_start + 42;
+        let q2_base = blk_start + 106;
+        let qh_base = blk_start + 6;
+
+        for sb in 0..16 {
+            let sb_offset = sb * 16;
+            let qh_bit = sb % 4;
+            let qh_byte = qh_base + sb / 4;
+
+            for j in 0..16 {
+                let q1_val = x[q1_base + sb * 2 + j] as i32;
+                let q2_val = if j % 2 == 0 {
+                    (x[q2_base + sb * 8 + j / 2] >> 0) & 0x03
+                } else {
+                    (x[q2_base + sb * 8 + j / 2] >> 2) & 0x03
+                };
+                let qh_val = if qh_byte < x.len() && ((x[qh_byte] >> qh_bit) & 1) != 0 {
+                    4
+                } else {
+                    0
+                };
+                let combined = ((q2_val as i32) << 4) | q1_val | ((qh_val as i32) << 2);
+                let val = combined as i8 as i32 - 32;
+
+                result += scale * val as f32 * y[block * Q6_K_N + sb_offset + j];
+            }
+        }
+    }
+    result
+}
+
+const Q8_K_BLOCK_BYTES: usize = 350;
+const Q8_K_N: usize = 256;
+
+pub unsafe fn vec_dot_q8_k_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / Q8_K_BLOCK_BYTES).min(y.len() / Q8_K_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * Q8_K_BLOCK_BYTES;
+        let scale_bits = x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let qs_offset = blk_start + 16;
+
+        for i in (0..256).step_by(32) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..32 {
+                let q_val = x[qs_offset + i + j] as i8 as f32;
+                partial_sum += q_val * y[block * Q8_K_N + i + j];
+            }
+            result += scale * partial_sum;
+        }
+    }
+    result
+}
+
+// ============================================================================
+// IQ format quantized vec_dot (AVX2)
+// ============================================================================
+
+const IQ1_S_BLOCK_BYTES: usize = 36;
+const IQ1_S_N: usize = 256;
+const IQ2_S_BLOCK_BYTES: usize = 68;
+const IQ2_S_N: usize = 256;
+const IQ3_S_BLOCK_BYTES: usize = 62;
+const IQ3_S_N: usize = 256;
+
+pub unsafe fn vec_dot_q1_s_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / IQ1_S_BLOCK_BYTES).min(y.len() / IQ1_S_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * IQ1_S_BLOCK_BYTES;
+        let scale_bits = x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let qs_base = blk_start + 4;
+
+        for i in (0..256).step_by(32) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..32 {
+                let byte_idx = qs_base + (i + j) / 8;
+                let bit_idx = (i + j) % 8;
+                let q_val = if (x[byte_idx] >> bit_idx) & 1 != 0 {
+                    1.0
+                } else {
+                    -1.0
+                };
+                partial_sum += q_val * y[block * IQ1_S_N + i + j];
+            }
+            result += scale * partial_sum;
+        }
+    }
+    result
+}
+
+pub unsafe fn vec_dot_q2_s_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / IQ2_S_BLOCK_BYTES).min(y.len() / IQ2_S_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * IQ2_S_BLOCK_BYTES;
+        let scale_bits = x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let qs_base = blk_start + 4;
+
+        for i in (0..256).step_by(32) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..32 {
+                let byte_idx = qs_base + (i + j) / 4;
+                let bit_pos = ((i + j) % 4) * 2;
+                let q_val = (((x[byte_idx] >> bit_pos) & 0x03) as i32 - 1) as f32;
+                partial_sum += q_val * y[block * IQ2_S_N + i + j];
+            }
+            result += scale * partial_sum;
+        }
+    }
+    result
+}
+
+pub unsafe fn vec_dot_q3_s_f32_avx2(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / IQ3_S_BLOCK_BYTES).min(y.len() / IQ3_S_N);
+    if n == 0 {
+        return 0.0;
+    }
+
+    let mut result: f32 = 0.0;
+    for block in 0..n {
+        let blk_start = block * IQ3_S_BLOCK_BYTES;
+        let scale_bits = x[blk_start] as u16 | ((x[blk_start + 1] as u16) << 8);
+        let scale = crate::Fp16(scale_bits).to_f32();
+
+        let qs_base = blk_start + 4;
+
+        for i in (0..256).step_by(32) {
+            let mut partial_sum: f32 = 0.0;
+            for j in 0..32 {
+                let byte_idx = qs_base + ((i + j) * 3) / 8;
+                let bit_pos = ((i + j) * 3) % 8;
+                let q_val = (((x[byte_idx] >> bit_pos) & 0x07) as i32 - 4) as f32;
+                partial_sum += q_val * y[block * IQ3_S_N + i + j];
+            }
+            result += scale * partial_sum;
+        }
+    }
+    result
+}

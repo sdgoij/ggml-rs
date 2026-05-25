@@ -72,6 +72,8 @@ pub fn vec_dot_q8_0_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
 
     match get_simd_level() {
         #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q8_0_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
         SimdLevel::Avx2 => unsafe { avx2::vec_dot_q8_0_f32_avx2(x, y, n) },
         #[cfg(target_arch = "x86_64")]
         SimdLevel::SSE41 => unsafe { sse41::vec_dot_q8_0_f32_sse41(x, y, n) },
@@ -80,6 +82,214 @@ pub fn vec_dot_q8_0_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
         #[cfg(target_arch = "aarch64")]
         SimdLevel::Neon => unsafe { neon::vec_dot_q8_0_f32_neon(x, y, n) },
         _ => scalar::vec_dot_q8_0_f32(x, y, n),
+    }
+}
+
+// ============================================================================
+// K-series quantized vec_dot dispatch
+// ============================================================================
+
+/// SIMD-accelerated vec_dot for Q2_K quantized data with f32
+pub fn vec_dot_q2_k_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 86).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q2_k_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q2_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q2_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q2_k_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_q2_k_f32(x, y, n),
+    }
+}
+
+/// SIMD-accelerated vec_dot for Q3_K quantized data with f32
+pub fn vec_dot_q3_k_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 106).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q3_k_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q3_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q3_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q3_k_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_q3_k_f32(x, y, n),
+    }
+}
+
+/// SIMD-accelerated vec_dot for Q4_K quantized data with f32
+pub fn vec_dot_q4_k_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 74).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q4_k_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q4_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q4_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q4_k_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_q4_k_f32(x, y, n),
+    }
+}
+
+/// SIMD-accelerated vec_dot for Q5_K quantized data with f32
+pub fn vec_dot_q5_k_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 74).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q5_k_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q5_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q5_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q5_k_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_q5_k_f32(x, y, n),
+    }
+}
+
+/// SIMD-accelerated vec_dot for Q6_K quantized data with f32
+pub fn vec_dot_q6_k_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 138).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q6_k_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q6_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q6_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q6_k_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_q6_k_f32(x, y, n),
+    }
+}
+
+/// SIMD-accelerated vec_dot for Q8_K quantized data with f32
+pub fn vec_dot_q8_k_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 350).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q8_k_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q8_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q8_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q8_k_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_q8_k_f32(x, y, n),
+    }
+}
+
+// ============================================================================
+// IQ format quantized vec_dot dispatch
+// ============================================================================
+
+/// SIMD-accelerated vec_dot for IQ4_XS quantized data with f32
+pub fn vec_dot_iq4_xs_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 78).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q4_k_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q4_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q4_k_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q4_k_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_iq4_xs_f32(x, y, n),
+    }
+}
+
+/// SIMD-accelerated vec_dot for IQ1_S quantized data with f32
+pub fn vec_dot_iq1_s_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 36).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q1_s_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q1_s_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q1_s_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q1_s_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_iq1_s_f32(x, y, n),
+    }
+}
+
+/// SIMD-accelerated vec_dot for IQ2_S quantized data with f32
+pub fn vec_dot_iq2_s_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 68).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q2_s_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q2_s_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q2_s_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q2_s_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_iq2_s_f32(x, y, n),
+    }
+}
+
+/// SIMD-accelerated vec_dot for IQ3_S quantized data with f32
+pub fn vec_dot_iq3_s_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
+    let n = n.min(x.len() / 62).min(y.len() / 256);
+    if n == 0 {
+        return 0.0;
+    }
+
+    match get_simd_level() {
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx512 => unsafe { avx512::vec_dot_q3_s_f32_avx512(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::Avx2 => unsafe { avx2::vec_dot_q3_s_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "x86_64")]
+        SimdLevel::SSE41 => unsafe { avx2::vec_dot_q3_s_f32_avx2(x, y, n) },
+        #[cfg(target_arch = "aarch64")]
+        _ => unsafe { neon::vec_dot_q3_s_f32_neon(x, y, n) },
+        _ => scalar::vec_dot_iq3_s_f32(x, y, n),
     }
 }
 

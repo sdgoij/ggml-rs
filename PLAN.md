@@ -128,13 +128,13 @@ Port Remaining ggml C++ Code to Rust
 #### 5.1 Quantized Vec_Dot SIMD
 - [x] **Q4_0 SIMD dot products** — AVX2/AVX512/NEON (*`vec_dot_q4_0_f32` in `simd/mod.rs`)*
 - [x] **Q8_0 SIMD dot products** — AVX2/AVX512/NEON (*`vec_dot_q8_0_f32` in `simd/mod.rs`)*
-- [ ] **Q2_K SIMD dot products** — AVX2/AVX512/NEON implementations
-- [ ] **Q3_K SIMD dot products**
-- [ ] **Q4_K SIMD dot products**
-- [ ] **Q5_K SIMD dot products**
-- [ ] **Q6_K SIMD dot products**
-- [ ] **Q8_K SIMD dot products**
-- [ ] **IQ format SIMD dot products** — IQ1_S, IQ2_S, IQ3_S, IQ4_XS
+- [x] **Q2_K SIMD dot products** — AVX2/AVX512/NEON implementations (*`vec_dot_q2_k_f32` with scalar fallback + SIMD variants in `simd/`)*
+- [x] **Q3_K SIMD dot products** (*`vec_dot_q3_k_f32` with scalar fallback + SIMD variants in `simd/`)*
+- [x] **Q4_K SIMD dot products** (*`vec_dot_q4_k_f32` with scalar fallback + SIMD variants in `simd/`)*
+- [x] **Q5_K SIMD dot products** (*`vec_dot_q5_k_f32` with scalar fallback + SIMD variants in `simd/`)*
+- [x] **Q6_K SIMD dot products** (*`vec_dot_q6_k_f32` with scalar fallback + SIMD variants in `simd/`)*
+- [x] **Q8_K SIMD dot products** (*`vec_dot_q8_k_f32` with scalar fallback + SIMD variants in `simd/`)*
+- [x] **IQ format SIMD dot products** — IQ1_S, IQ2_S, IQ3_S, IQ4_XS (*`vec_dot_iq1_s_f32`, `vec_dot_iq2_s_f32`, `vec_dot_iq3_s_f32`, `vec_dot_iq4_xs_f32` with scalar fallback + SIMD variants in `simd/`)*
 
 #### 5.2 Quantization
 - [x] **All quantization block types** — Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q8_1 (*with `dequantize`/`quantize` in `quant.rs`)*
