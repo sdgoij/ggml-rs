@@ -42,6 +42,7 @@ pub mod quantize;
 mod scheduler;
 mod tensor;
 pub mod threading;
+pub mod traits;
 pub mod types;
 
 // Re-export allocator module
