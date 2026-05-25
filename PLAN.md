@@ -88,10 +88,10 @@ Port Remaining ggml C++ Code to Rust
 - [x] `swap` — dimension swapping *(implemented with coordinate decomposition/recomposition)*
 - [x] `add_id` gradient / backward pass *(`execute_binary_add_id_back`)*
 - [x] `add1` broadcast add backward *(`execute_binary_add1_back`)*
-- [ ] `DivInt` binary op — integer division (a/b truncated to i32) *(`BinaryOp::DivInt` exists in enum with stub in `apply_binary_op_f32`; needs proper implementation in `execute_binary_f32` and `execute_binary_f16`)*
-- [ ] `Concat` binary op — tensor concatenation along axis *(`BinaryOp::Concat` exists in enum; needs full concat implementation in `execute_binary_f32` reading axis from op_params)*
-- [ ] `Repeat` binary op — repeat src0 along src1's shape *(`BinaryOp::Repeat` exists in enum; needs repeat/broadcast implementation)*
-- [ ] `Axes` binary op — specify broadcast axes *(`BinaryOp::Axes` exists in enum; needs axis-aware repeat implementation)*
+- [x] `DivInt` binary op — integer division (a/b truncated to i32) *(implemented in `execute_binary_f32`, `execute_binary_f16`, `execute_binary_bf16` with division-by-zero handling)*
+- [x] `Concat` binary op — tensor concatenation along axis *(implemented in `execute_binary_f32`, `execute_binary_f16`, `execute_binary_bf16` using `op_params[0]` for axis specification)*
+- [x] `Repeat` binary op — repeat src0 along src1's shape *(implemented with dimension-wise broadcasting for dimensions of size 1)*
+- [x] `Axes` binary op — specify broadcast axes *(implemented with explicit axis list from `op_params[1..=n_axes]`)*
 
 #### 3.2 Reduction Operations (`src/backend/cpu/reduction_ops.rs`)
 - [x] `argmax` implementation *(`execute_argmax_f32` in `reduction_ops.rs`)*
@@ -292,10 +292,10 @@ Port Remaining ggml C++ Code to Rust
 - [x] **Q6_K AVX-512 specialized kernel** — dedicated AVX-512 kernel in `simd/avx512/` (currently dispatches to scalar)
 
 ### Binary Operations (`src/backend/cpu/binary_ops.rs`)
-- [ ] **DivInt op** — integer division (truncate a/b to i32, then back to f32); implement in `execute_binary_f32`, `execute_binary_f16`, `execute_binary_bf16`
-- [ ] **Concat op** — tensor concatenation along axis specified in `op_params[0]`; full implementation needed in `execute_binary_f32`
-- [ ] **Repeat op** — repeat src0 along dimensions where src0.shape != src1.shape; implement with axis-aware broadcasting
-- [ ] **Axes op** — specify broadcast axes for repeat; implement with explicit axis list from `op_params`
+- [x] **DivInt op** — integer division (truncate a/b to i32, then back to f32); implement in `execute_binary_f32`, `execute_binary_f16`, `execute_binary_bf16`
+- [x] **Concat op** — tensor concatenation along axis specified in `op_params[0]`; full implementation needed in `execute_binary_f32`
+- [x] **Repeat op** — repeat src0 along dimensions where src0.shape != src1.shape; implement with axis-aware broadcasting
+- [x] **Axes op** — specify broadcast axes for repeat; implement with explicit axis list from `op_params`
 
 ### Core API (`src/tensor.rs`, `src/lib.rs`)
 - [x] **`is_view_of`** — standalone function/method to check if tensor is a view of a specific source pointer

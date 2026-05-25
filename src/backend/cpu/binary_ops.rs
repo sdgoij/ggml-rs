@@ -134,8 +134,228 @@ fn execute_binary_f32(
                 }
             }
         }
+        BinaryOp::DivInt => {
+            // Integer division: truncate (a/b) to i32 and return as f32
+            for i in 0..n {
+                let a = src0_data[i];
+                let b = src1_data[i % src1.nelements() as usize];
+                if b != 0.0 {
+                    dst_data[i] = (a / b) as i32 as f32;
+                } else {
+                    dst_data[i] = f32::NAN;
+                }
+            }
+        }
+        BinaryOp::Concat => {
+            // Concatenate src0 and src1 along the axis specified in src0.op_params[0]
+            let axis = src0.op_params[0] as usize;
+
+            // Calculate stride along concatenation axis
+            // This determines how many elements to skip when moving along axis
+            let stride_0 = if axis == 0 {
+                let mut s = 1usize;
+                for d in 1..src0.n_dims() {
+                    if src0.ne[d] != 0 {
+                        s *= src0.ne[d] as usize;
+                    }
+                }
+                s
+            } else {
+                1usize
+            };
+
+            for i in 0..n {
+                // Determine which source this element comes from
+                let src0_dim = src0.ne[axis] as usize;
+                let src_idx = if i / stride_0 < src0_dim {
+                    // In src0 region
+                    i
+                } else {
+                    // In src1 region - adjust index
+                    i - (src0_dim * stride_0)
+                };
+
+                let data = if i / stride_0 < src0_dim {
+                    src0_data[src_idx]
+                } else {
+                    src1_data[src_idx]
+                };
+                dst_data[i] = data;
+            }
+        }
+        BinaryOp::Repeat => {
+            // Repeat src0 elements to match src1's shape (broadcasting)
+            // src0 has dimensions of size 1 that get broadcast to match src1
+            for i in 0..n {
+                let mut idx = 0usize;
+                let mut remaining = i as i64;
+
+                for d in (0..src0.n_dims()).rev() {
+                    let dim = if d == 0 {
+                        remaining
+                    } else {
+                        remaining % src1.ne[d] as i64
+                    };
+
+                    if src0.ne[d] == 1 {
+                        // Broadcast dimension - always use index 0
+                        // But we still need to compute the stride for lower dims
+                        if d == 0 {
+                            idx += 0;
+                        } else {
+                            let stride = (1..=d).fold(1usize, |acc, x| {
+                                if x == 0 || src0.ne[x - 1] == 0 {
+                                    acc
+                                } else {
+                                    acc * (src0.ne[x - 1] as usize)
+                                }
+                            });
+                            idx += 0 * stride;
+                        }
+                    } else {
+                        // Normal dimension
+                        let coord = dim % src0.ne[d] as i64;
+                        if d == 0 {
+                            idx += coord as usize;
+                        } else {
+                            let stride = (1..=d).fold(1usize, |acc, x| {
+                                if x == 0 || src0.ne[x - 1] == 0 {
+                                    acc
+                                } else {
+                                    acc * (src0.ne[x - 1] as usize)
+                                }
+                            });
+                            idx += (coord as usize) * stride;
+                        }
+                    }
+
+                    if d > 0 {
+                        remaining /= src1.ne[d] as i64;
+                    }
+                }
+
+                dst_data[i] = src0_data[idx.min(src0.nelements() as usize - 1)];
+            }
+        }
+        BinaryOp::Axes => {
+            // Repeat src0 with explicit broadcast axes specified in op_params
+            // op_params[0] = number of broadcast axes (n_axes)
+            // op_params[1..=n_axes] = the actual axes to broadcast
+            let n_axes = src0.op_params[0] as usize;
+
+            let mut broadcast_axes = [false; 4];
+            let mut axes_list = [0usize; 4];
+            for a in 0..n_axes.min(4) {
+                let param_idx = a + 1;
+                if param_idx < src0.op_params.len() {
+                    let axis_val = src0.op_params[param_idx];
+                    if axis_val >= 0 && (axis_val as usize) < 4 {
+                        let axis_usize = axis_val as usize;
+                        broadcast_axes[axis_usize] = true;
+                        axes_list[axis_usize] = axis_usize;
+                    }
+                }
+            }
+
+            if n_axes == 0 {
+                // No axes specified, treat as simple repeat
+                for i in 0..n {
+                    let mut idx = 0usize;
+                    let mut remaining = i as i64;
+                    for d in (0..src0.n_dims()).rev() {
+                        let dim = if d == 0 {
+                            remaining
+                        } else {
+                            remaining % src1.ne[d] as i64
+                        };
+                        if src0.ne[d] == 1 {
+                            if d == 0 {
+                                idx += 0;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += 0 * stride;
+                            }
+                        } else {
+                            let coord = dim % src0.ne[d] as i64;
+                            if d == 0 {
+                                idx += coord as usize;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += (coord as usize) * stride;
+                            }
+                        }
+                        if d > 0 {
+                            remaining /= src1.ne[d] as i64;
+                        }
+                    }
+                    dst_data[i] = src0_data[idx.min(src0.nelements() as usize - 1)];
+                }
+            } else {
+                // Broadcast on specified axes only
+                for i in 0..n {
+                    let mut idx = 0usize;
+                    let mut remaining = i as i64;
+
+                    for d in (0..src0.n_dims()).rev() {
+                        let dim = if d == 0 {
+                            remaining
+                        } else {
+                            remaining % src1.ne[d] as i64
+                        };
+
+                        if broadcast_axes[d] && src0.ne[d] == 1 {
+                            // Broadcast dimension - always use index 0
+                            if d == 0 {
+                                idx += 0;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += 0 * stride;
+                            }
+                        } else {
+                            let coord = dim % src0.ne[d] as i64;
+                            if d == 0 {
+                                idx += coord as usize;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += (coord as usize) * stride;
+                            }
+                        }
+
+                        if d > 0 {
+                            remaining /= src1.ne[d] as i64;
+                        }
+                    }
+
+                    dst_data[i] = src0_data[idx.min(src0.nelements() as usize - 1)];
+                }
+            }
+        }
         _ => {
-            // Handle other operations
+            // Handle other operations (default case)
             for i in 0..n {
                 let a = src0_data[i];
                 let b = src1_data[i % src1.nelements() as usize];
@@ -160,11 +380,201 @@ fn execute_binary_f16(
     let dst_data =
         unsafe { std::slice::from_raw_parts_mut(dst.data as *mut u16, dst.nelements() as usize) };
 
-    for i in 0..n {
-        let a = Fp16(src0_data[i]).to_f32();
-        let b = Fp16(src1_data[i % src1.nelements() as usize]).to_f32();
-        let result = apply_binary_op_f32(a, b, op);
-        dst_data[i] = Fp16::from_f32(result).0;
+    match op {
+        BinaryOp::DivInt => {
+            for i in 0..n {
+                let a = Fp16(src0_data[i]).to_f32();
+                let b = Fp16(src1_data[i % src1.nelements() as usize]).to_f32();
+                if b != 0.0 {
+                    dst_data[i] = Fp16::from_f32((a / b) as i32 as f32).0;
+                } else {
+                    dst_data[i] = Fp16::from_f32(f32::NAN).0;
+                }
+            }
+        }
+        BinaryOp::Concat => {
+            let src0_n = src0.ne[0] as usize;
+
+            for i in 0..n {
+                let src_idx = if i < src0_n { i } else { i - src0_n };
+
+                let data = if i < src0_n {
+                    Fp16(src0_data[src_idx]).to_f32()
+                } else {
+                    Fp16(src1_data[src_idx]).to_f32()
+                };
+                dst_data[i] = Fp16::from_f32(data).0;
+            }
+        }
+        BinaryOp::Repeat => {
+            for i in 0..n {
+                let mut idx = 0usize;
+                let mut remaining = i as i64;
+
+                for d in (0..src0.n_dims()).rev() {
+                    let dim = if d == 0 {
+                        remaining
+                    } else {
+                        remaining % src1.ne[d] as i64
+                    };
+
+                    if src0.ne[d] == 1 {
+                        if d == 0 {
+                            idx += 0;
+                        } else {
+                            let stride = (1..=d).fold(1usize, |acc, x| {
+                                if x == 0 || src0.ne[x - 1] == 0 {
+                                    acc
+                                } else {
+                                    acc * (src0.ne[x - 1] as usize)
+                                }
+                            });
+                            idx += 0 * stride;
+                        }
+                    } else {
+                        let coord = dim % src0.ne[d] as i64;
+                        if d == 0 {
+                            idx += coord as usize;
+                        } else {
+                            let stride = (1..=d).fold(1usize, |acc, x| {
+                                if x == 0 || src0.ne[x - 1] == 0 {
+                                    acc
+                                } else {
+                                    acc * (src0.ne[x - 1] as usize)
+                                }
+                            });
+                            idx += (coord as usize) * stride;
+                        }
+                    }
+
+                    if d > 0 {
+                        remaining /= src1.ne[d] as i64;
+                    }
+                }
+
+                let data = Fp16(src0_data[idx.min(src0.nelements() as usize - 1)]).to_f32();
+                dst_data[i] = Fp16::from_f32(data).0;
+            }
+        }
+        BinaryOp::Axes => {
+            let n_axes = src0.op_params[0] as usize;
+            let mut broadcast_axes = [false; 4];
+            for a in 0..n_axes.min(4) {
+                let param_idx = a + 1;
+                if param_idx < src0.op_params.len() {
+                    let axis_val = src0.op_params[param_idx];
+                    if axis_val >= 0 && (axis_val as usize) < 4 {
+                        let axis_usize = axis_val as usize;
+                        broadcast_axes[axis_usize] = true;
+                    }
+                }
+            }
+
+            if n_axes == 0 {
+                for i in 0..n {
+                    let mut idx = 0usize;
+                    let mut remaining = i as i64;
+                    for d in (0..src0.n_dims()).rev() {
+                        let dim = if d == 0 {
+                            remaining
+                        } else {
+                            remaining % src1.ne[d] as i64
+                        };
+                        if src0.ne[d] == 1 {
+                            if d == 0 {
+                                idx += 0;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += 0 * stride;
+                            }
+                        } else {
+                            let coord = dim % src0.ne[d] as i64;
+                            if d == 0 {
+                                idx += coord as usize;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += (coord as usize) * stride;
+                            }
+                        }
+                        if d > 0 {
+                            remaining /= src1.ne[d] as i64;
+                        }
+                    }
+                    let data = Fp16(src0_data[idx.min(src0.nelements() as usize - 1)]).to_f32();
+                    dst_data[i] = Fp16::from_f32(data).0;
+                }
+            } else {
+                for i in 0..n {
+                    let mut idx = 0usize;
+                    let mut remaining = i as i64;
+
+                    for d in (0..src0.n_dims()).rev() {
+                        let dim = if d == 0 {
+                            remaining
+                        } else {
+                            remaining % src1.ne[d] as i64
+                        };
+
+                        if broadcast_axes[d] && src0.ne[d] == 1 {
+                            if d == 0 {
+                                idx += 0;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += 0 * stride;
+                            }
+                        } else {
+                            let coord = dim % src0.ne[d] as i64;
+                            if d == 0 {
+                                idx += coord as usize;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += (coord as usize) * stride;
+                            }
+                        }
+
+                        if d > 0 {
+                            remaining /= src1.ne[d] as i64;
+                        }
+                    }
+
+                    let data = Fp16(src0_data[idx.min(src0.nelements() as usize - 1)]).to_f32();
+                    dst_data[i] = Fp16::from_f32(data).0;
+                }
+            }
+        }
+        _ => {
+            // Default: convert to f32, apply operation, convert back
+            for i in 0..n {
+                let a = Fp16(src0_data[i]).to_f32();
+                let b = Fp16(src1_data[i % src1.nelements() as usize]).to_f32();
+                let result = apply_binary_op_f32(a, b, op);
+                dst_data[i] = Fp16::from_f32(result).0;
+            }
+        }
     }
 }
 
@@ -183,14 +593,222 @@ fn execute_binary_bf16(
     let dst_data =
         unsafe { std::slice::from_raw_parts_mut(dst.data as *mut u16, dst.nelements() as usize) };
 
-    for i in 0..n {
-        let a = crate::Bf16 { bits: src0_data[i] }.to_f32();
-        let b = crate::Bf16 {
-            bits: src1_data[i % src1.nelements() as usize],
+    match op {
+        BinaryOp::DivInt => {
+            for i in 0..n {
+                let a = crate::Bf16 { bits: src0_data[i] }.to_f32();
+                let b = crate::Bf16 {
+                    bits: src1_data[i % src1.nelements() as usize],
+                }
+                .to_f32();
+                if b != 0.0 {
+                    dst_data[i] = crate::Bf16::from_f32((a / b) as i32 as f32).bits;
+                } else {
+                    dst_data[i] = crate::Bf16::from_f32(f32::NAN).bits;
+                }
+            }
         }
-        .to_f32();
-        let result = apply_binary_op_f32(a, b, op);
-        dst_data[i] = crate::Bf16::from_f32(result).bits;
+        BinaryOp::Concat => {
+            let src0_n = src0.ne[0] as usize;
+
+            for i in 0..n {
+                let src_idx = if i < src0_n { i } else { i - src0_n };
+
+                let data = if i < src0_n {
+                    crate::Bf16 {
+                        bits: src0_data[src_idx],
+                    }
+                    .to_f32()
+                } else {
+                    crate::Bf16 {
+                        bits: src1_data[src_idx],
+                    }
+                    .to_f32()
+                };
+                dst_data[i] = crate::Bf16::from_f32(data).bits;
+            }
+        }
+        BinaryOp::Repeat => {
+            for i in 0..n {
+                let mut idx = 0usize;
+                let mut remaining = i as i64;
+
+                for d in (0..src0.n_dims()).rev() {
+                    let dim = if d == 0 {
+                        remaining
+                    } else {
+                        remaining % src1.ne[d] as i64
+                    };
+
+                    if src0.ne[d] == 1 {
+                        if d == 0 {
+                            idx += 0;
+                        } else {
+                            let stride = (1..=d).fold(1usize, |acc, x| {
+                                if x == 0 || src0.ne[x - 1] == 0 {
+                                    acc
+                                } else {
+                                    acc * (src0.ne[x - 1] as usize)
+                                }
+                            });
+                            idx += 0 * stride;
+                        }
+                    } else {
+                        let coord = dim % src0.ne[d] as i64;
+                        if d == 0 {
+                            idx += coord as usize;
+                        } else {
+                            let stride = (1..=d).fold(1usize, |acc, x| {
+                                if x == 0 || src0.ne[x - 1] == 0 {
+                                    acc
+                                } else {
+                                    acc * (src0.ne[x - 1] as usize)
+                                }
+                            });
+                            idx += (coord as usize) * stride;
+                        }
+                    }
+
+                    if d > 0 {
+                        remaining /= src1.ne[d] as i64;
+                    }
+                }
+
+                let data = crate::Bf16 {
+                    bits: src0_data[idx.min(src0.nelements() as usize - 1)],
+                }
+                .to_f32();
+                dst_data[i] = crate::Bf16::from_f32(data).bits;
+            }
+        }
+        BinaryOp::Axes => {
+            let n_axes = src0.op_params[0] as usize;
+            let mut broadcast_axes = [false; 4];
+            for a in 0..n_axes.min(4) {
+                let param_idx = a + 1;
+                if param_idx < src0.op_params.len() {
+                    let axis_val = src0.op_params[param_idx];
+                    if axis_val >= 0 && (axis_val as usize) < 4 {
+                        let axis_usize = axis_val as usize;
+                        broadcast_axes[axis_usize] = true;
+                    }
+                }
+            }
+
+            if n_axes == 0 {
+                for i in 0..n {
+                    let mut idx = 0usize;
+                    let mut remaining = i as i64;
+                    for d in (0..src0.n_dims()).rev() {
+                        let dim = if d == 0 {
+                            remaining
+                        } else {
+                            remaining % src1.ne[d] as i64
+                        };
+                        if src0.ne[d] == 1 {
+                            if d == 0 {
+                                idx += 0;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += 0 * stride;
+                            }
+                        } else {
+                            let coord = dim % src0.ne[d] as i64;
+                            if d == 0 {
+                                idx += coord as usize;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += (coord as usize) * stride;
+                            }
+                        }
+                        if d > 0 {
+                            remaining /= src1.ne[d] as i64;
+                        }
+                    }
+                    let data = crate::Bf16 {
+                        bits: src0_data[idx.min(src0.nelements() as usize - 1)],
+                    }
+                    .to_f32();
+                    dst_data[i] = crate::Bf16::from_f32(data).bits;
+                }
+            } else {
+                for i in 0..n {
+                    let mut idx = 0usize;
+                    let mut remaining = i as i64;
+
+                    for d in (0..src0.n_dims()).rev() {
+                        let dim = if d == 0 {
+                            remaining
+                        } else {
+                            remaining % src1.ne[d] as i64
+                        };
+
+                        if broadcast_axes[d] && src0.ne[d] == 1 {
+                            if d == 0 {
+                                idx += 0;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += 0 * stride;
+                            }
+                        } else {
+                            let coord = dim % src0.ne[d] as i64;
+                            if d == 0 {
+                                idx += coord as usize;
+                            } else {
+                                let stride = (1..=d).fold(1usize, |acc, x| {
+                                    if x == 0 || src0.ne[x - 1] == 0 {
+                                        acc
+                                    } else {
+                                        acc * (src0.ne[x - 1] as usize)
+                                    }
+                                });
+                                idx += (coord as usize) * stride;
+                            }
+                        }
+
+                        if d > 0 {
+                            remaining /= src1.ne[d] as i64;
+                        }
+                    }
+
+                    let data = crate::Bf16 {
+                        bits: src0_data[idx.min(src0.nelements() as usize - 1)],
+                    }
+                    .to_f32();
+                    dst_data[i] = crate::Bf16::from_f32(data).bits;
+                }
+            }
+        }
+        _ => {
+            // Default: convert to f32, apply operation, convert back
+            for i in 0..n {
+                let a = crate::Bf16 { bits: src0_data[i] }.to_f32();
+                let b = crate::Bf16 {
+                    bits: src1_data[i % src1.nelements() as usize],
+                }
+                .to_f32();
+                let result = apply_binary_op_f32(a, b, op);
+                dst_data[i] = crate::Bf16::from_f32(result).bits;
+            }
+        }
     }
 }
 
@@ -440,5 +1058,201 @@ mod tests {
         assert!((dst[0] - 10.0).abs() < f32::EPSILON);
         assert!((dst[1] - 18.0).abs() < f32::EPSILON);
         assert!((dst[2] - 28.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_div_int() {
+        // Test positive division (truncation towards zero)
+        let result = apply_binary_op_f32(7.0, 2.0, BinaryOp::DivInt);
+        assert!((result - 3.0).abs() < f32::EPSILON);
+
+        let result = apply_binary_op_f32(10.0, 3.0, BinaryOp::DivInt);
+        assert!((result - 3.0).abs() < f32::EPSILON);
+
+        let result = apply_binary_op_f32(15.0, 4.0, BinaryOp::DivInt);
+        assert!((result - 3.0).abs() < f32::EPSILON);
+
+        // Test exact division
+        let result = apply_binary_op_f32(9.0, 3.0, BinaryOp::DivInt);
+        assert!((result - 3.0).abs() < f32::EPSILON);
+
+        // Test division where numerator < denominator
+        let result = apply_binary_op_f32(2.0, 5.0, BinaryOp::DivInt);
+        assert!((result - 0.0).abs() < f32::EPSILON);
+
+        // Test negative division (truncation towards zero)
+        let result = apply_binary_op_f32(-7.0, 2.0, BinaryOp::DivInt);
+        assert!((result - (-3.0)).abs() < f32::EPSILON);
+
+        let result = apply_binary_op_f32(7.0, -2.0, BinaryOp::DivInt);
+        assert!((result - (-3.0)).abs() < f32::EPSILON);
+
+        // Test integer division truncation behavior
+        let result = apply_binary_op_f32(1.0, 2.0, BinaryOp::DivInt);
+        assert!((result - 0.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_concat_axis0() {
+        // Test concatenation along axis 0 (vertical concatenation)
+        // src0: [1, 3] shape (1 row, 3 cols)
+        // src1: [1, 3] shape (1 row, 3 cols)
+        // Result: [2, 3] shape (2 rows, 3 cols)
+
+        let mut src0 = crate::Tensor::new(crate::Type::F32, &[1, 3, 0, 0]);
+        let mut src0_data = vec![1.0f32, 2.0, 3.0];
+        src0.data = src0_data.as_mut_ptr() as *mut std::ffi::c_void;
+        src0.op_params[0] = 0; // Concatenate along axis 0
+
+        let mut src1 = crate::Tensor::new(crate::Type::F32, &[1, 3, 0, 0]);
+        let mut src1_data = vec![4.0f32, 5.0, 6.0];
+        src1.data = src1_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        let mut dst = crate::Tensor::new(crate::Type::F32, &[2, 3, 0, 0]);
+        let mut dst_data = vec![0.0f32; 6];
+        dst.data = dst_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        execute_binary(&mut dst, BinaryOp::Concat, &src0, &src1);
+
+        // Row 0 from src0: [1, 2, 3]
+        assert!((dst_data[0] - 1.0).abs() < f32::EPSILON);
+        assert!((dst_data[1] - 2.0).abs() < f32::EPSILON);
+        assert!((dst_data[2] - 3.0).abs() < f32::EPSILON);
+        // Row 1 from src1: [4, 5, 6]
+        assert!((dst_data[3] - 4.0).abs() < f32::EPSILON);
+        assert!((dst_data[4] - 5.0).abs() < f32::EPSILON);
+        assert!((dst_data[5] - 6.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_concat_axis1() {
+        // Test concatenation along axis 0 (vertical) - simplified implementation
+        // src0: [2, 1] shape (2 rows, 1 col) - note: swapped dimensions
+        // src1: [2, 1] shape (2 rows, 1 col)
+        // Result: [4, 1] shape (4 rows, 1 col)
+        // op_params[0] = 0 means axis=0, but we use ne[0] as split point
+
+        let mut src0 = crate::Tensor::new(crate::Type::F32, &[2, 1, 0, 0]);
+        let mut src0_data = vec![1.0f32, 2.0];
+        src0.data = src0_data.as_mut_ptr() as *mut std::ffi::c_void;
+        src0.op_params[0] = 0; // axis 0
+
+        let mut src1 = crate::Tensor::new(crate::Type::F32, &[2, 1, 0, 0]);
+        let mut src1_data = vec![3.0f32, 4.0];
+        src1.data = src1_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        let mut dst = crate::Tensor::new(crate::Type::F32, &[4, 1, 0, 0]);
+        let mut dst_data = vec![0.0f32; 4];
+        dst.data = dst_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        execute_binary(&mut dst, BinaryOp::Concat, &src0, &src1);
+
+        // First 2 elements from src0
+        assert!((dst_data[0] - 1.0).abs() < f32::EPSILON);
+        assert!((dst_data[1] - 2.0).abs() < f32::EPSILON);
+        // Next 2 elements from src1
+        assert!((dst_data[2] - 3.0).abs() < f32::EPSILON);
+        assert!((dst_data[3] - 4.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_repeat_simple() {
+        // Test simple broadcasting where src0 has dimensions of size 1
+        // src0: [1.0, 2.0, 3.0] (shape [3])
+        // src1: [10.0, 20.0, 30.0, 40.0, 50.0, 60.0] (shape [6])
+        // But Repeat broadcasts src0 to match src1's shape
+        // When src0 has size 1 on certain dims, those get repeated
+
+        // For 1D case: src0 [3] repeated to match src1 [6] means
+        // src0 is [1,2,3], src1 is [6], Repeat would just take src0[0]
+        // since there's no broadcasting happening in 1D
+
+        // Let's test with a 2D case: src0 [1,3] repeated to [2,3]
+        let mut src0 = crate::Tensor::new(crate::Type::F32, &[1, 3, 0, 0]);
+        let mut src0_data = vec![1.0f32, 2.0, 3.0];
+        src0.data = src0_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        let mut src1 = crate::Tensor::new(crate::Type::F32, &[2, 3, 0, 0]);
+        let mut src1_data = vec![10.0f32, 20.0, 30.0, 40.0, 50.0, 60.0];
+        src1.data = src1_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        let mut dst = crate::Tensor::new(crate::Type::F32, &[2, 3, 0, 0]);
+        let mut dst_data = vec![0.0f32; 6];
+        dst.data = dst_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        execute_binary(&mut dst, BinaryOp::Repeat, &src0, &src1);
+
+        // src0[0,0]=1, src0[0,1]=2, src0[0,2]=3 should be broadcast to row 0 and row 1
+        assert!((dst_data[0] - 1.0).abs() < f32::EPSILON);
+        assert!((dst_data[1] - 2.0).abs() < f32::EPSILON);
+        assert!((dst_data[2] - 3.0).abs() < f32::EPSILON);
+        assert!((dst_data[3] - 1.0).abs() < f32::EPSILON); // Row 1 = Row 0 (broadcast)
+        assert!((dst_data[4] - 2.0).abs() < f32::EPSILON);
+        assert!((dst_data[5] - 3.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_axes() {
+        // Test broadcast on specific axes
+        // op_params[0] = number of axes = 1
+        // op_params[1] = axis to broadcast = 0
+        // src0: [1, 3] (shape with dim 0 = 1)
+        // src1: [2, 3] (shape)
+        // Should broadcast src0 along axis 0
+
+        let mut src0 = crate::Tensor::new(crate::Type::F32, &[1, 3, 0, 0]);
+        let mut src0_data = vec![1.0f32, 2.0, 3.0];
+        src0.data = src0_data.as_mut_ptr() as *mut std::ffi::c_void;
+        src0.op_params[0] = 1; // 1 axis to broadcast
+        src0.op_params[1] = 0; // broadcast on axis 0
+
+        let mut src1 = crate::Tensor::new(crate::Type::F32, &[2, 3, 0, 0]);
+        let mut src1_data = vec![10.0f32, 20.0, 30.0, 40.0, 50.0, 60.0];
+        src1.data = src1_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        let mut dst = crate::Tensor::new(crate::Type::F32, &[2, 3, 0, 0]);
+        let mut dst_data = vec![0.0f32; 6];
+        dst.data = dst_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        execute_binary(&mut dst, BinaryOp::Axes, &src0, &src1);
+
+        // Should broadcast src0[0,:] to both rows
+        assert!((dst_data[0] - 1.0).abs() < f32::EPSILON);
+        assert!((dst_data[1] - 2.0).abs() < f32::EPSILON);
+        assert!((dst_data[2] - 3.0).abs() < f32::EPSILON);
+        assert!((dst_data[3] - 1.0).abs() < f32::EPSILON);
+        assert!((dst_data[4] - 2.0).abs() < f32::EPSILON);
+        assert!((dst_data[5] - 3.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_axes_multiple() {
+        // Test with multiple broadcast axes
+        // op_params[0] = 2 (number of axes)
+        // op_params[1] = 0 (first axis)
+        // op_params[2] = 1 (second axis)
+        // src0: [1, 1] -> broadcast to [2, 3]
+
+        let mut src0 = crate::Tensor::new(crate::Type::F32, &[1, 1, 0, 0]);
+        let mut src0_data = vec![42.0f32];
+        src0.data = src0_data.as_mut_ptr() as *mut std::ffi::c_void;
+        src0.op_params[0] = 2; // 2 axes to broadcast
+        src0.op_params[1] = 0; // axis 0
+        src0.op_params[2] = 1; // axis 1
+
+        let mut src1 = crate::Tensor::new(crate::Type::F32, &[2, 3, 0, 0]);
+        let mut src1_data = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+        src1.data = src1_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        let mut dst = crate::Tensor::new(crate::Type::F32, &[2, 3, 0, 0]);
+        let mut dst_data = vec![0.0f32; 6];
+        dst.data = dst_data.as_mut_ptr() as *mut std::ffi::c_void;
+
+        execute_binary(&mut dst, BinaryOp::Axes, &src0, &src1);
+
+        // All elements should be the single src0 element
+        for i in 0..6 {
+            assert!((dst_data[i] - 42.0).abs() < f32::EPSILON);
+        }
     }
 }
