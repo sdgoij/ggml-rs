@@ -1165,9 +1165,13 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
         Op::Roll => {
             let shift = tensor.op_params[0];
             let axis = tensor.op_params[1];
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
             unsafe {
-                cpu::tensor_ops::roll_tensor(&mut *t_ptr, shift as i64, axis as usize);
+                cpu::tensor_ops::roll_tensor(&mut *t_ptr, src, shift as i64, axis as usize);
             }
         }
 
@@ -1211,36 +1215,52 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
         Op::Pad => {
             let pad_before = tensor.op_params[0];
             let pad_after = tensor.op_params[1];
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
             unsafe {
-                cpu::tensor_ops::pad_tensor(&mut *t_ptr, pad_before, pad_after);
+                cpu::tensor_ops::pad_tensor(&mut *t_ptr, src, pad_before, pad_after);
             }
         }
 
         // PadReflect1D
         Op::PadReflect1D => {
             let pad_size = tensor.op_params[0];
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
             unsafe {
-                cpu::tensor_ops::pad_reflect_1d(&mut *t_ptr, pad_size);
+                cpu::tensor_ops::pad_reflect_1d(&mut *t_ptr, src, pad_size);
             }
         }
 
         // TopK
         Op::TopK => {
             let k = tensor.op_params[0];
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
             unsafe {
-                cpu::tensor_ops::top_k_tensor(&mut *t_ptr, k as usize);
+                cpu::tensor_ops::top_k_tensor(&mut *t_ptr, src, k as usize);
             }
         }
 
         // Argsort
         Op::Argsort => {
             let descending = tensor.op_params[0];
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
             unsafe {
-                cpu::tensor_ops::argsort_tensor(&mut *t_ptr, descending != 0);
+                cpu::tensor_ops::argsort_tensor(&mut *t_ptr, src, descending != 0);
             }
         }
 

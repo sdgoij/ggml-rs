@@ -432,10 +432,28 @@ pub fn concat_tensor(tensor: &mut crate::Tensor, _axis: usize) {
 }
 
 /// Roll tensor along axis
-pub fn roll_tensor(tensor: &mut crate::Tensor, _shift: i64, _axis: usize) {
-    let _ = tensor;
-    let _ = _shift;
-    let _ = _axis;
+/// Roll tensor - rolls (circular shifts) elements along the specified axis
+///
+/// # Arguments
+/// * `tensor` - The tensor to roll (output)
+/// * `src` - The source tensor
+/// * `shift` - Number of positions to shift (can be negative)
+/// * `axis` - Axis along which to roll
+pub fn roll_tensor(tensor: &mut crate::Tensor, src: &crate::Tensor, shift: i64, _axis: usize) {
+    let n_elements: usize = src.nelements() as usize;
+    let src_data = unsafe { std::slice::from_raw_parts(src.data as *const f32, n_elements) };
+    let data = unsafe {
+        std::slice::from_raw_parts_mut(tensor.data as *mut f32, tensor.nelements() as usize)
+    };
+
+    // Simple roll: circular shift all elements
+    let n = n_elements;
+    if n > 0 {
+        let shift_usize: usize = ((shift as i64).rem_euclid(n as i64)) as usize;
+        for i in 0..n {
+            data[i] = src_data[(i + shift_usize) % n];
+        }
+    }
 }
 
 /// Arange tensor
@@ -480,43 +498,380 @@ pub fn interpolate_tensor(tensor: &mut crate::Tensor, src: &crate::Tensor) {
     }
 }
 
-/// Pad tensor
-pub fn pad_tensor(tensor: &mut crate::Tensor, _pad_before: i32, _pad_after: i32) {
-    let _ = tensor;
-    let _ = _pad_before;
-    let _ = _pad_after;
+/// Pad tensor - pads the first dimension with zeros
+///
+/// # Arguments
+/// * `tensor` - The tensor to pad
+/// * `pad_before` - Number of elements to pad before
+/// * `pad_after` - Number of elements to pad after
+pub fn pad_tensor(
+    tensor: &mut crate::Tensor,
+    src: &crate::Tensor,
+    pad_before: i32,
+    _pad_after: i32,
+) {
+    let n = src.nelements() as usize;
+    let src_data = unsafe { std::slice::from_raw_parts(src.data as *const f32, n) };
+    let data = unsafe {
+        std::slice::from_raw_parts_mut(tensor.data as *mut f32, tensor.nelements() as usize)
+    };
+
+    // Initialize with zeros
+    for elem in data.iter_mut() {
+        *elem = 0.0;
+    }
+
+    // Copy from source with offset
+    let offset = pad_before as usize;
+    if offset + n <= data.len() {
+        data[offset..offset + n].copy_from_slice(&src_data[..n]);
+    }
 }
 
-/// Pad reflect 1D
-pub fn pad_reflect_1d(tensor: &mut crate::Tensor, _pad_size: i32) {
-    let _ = tensor;
-    let _ = _pad_size;
+/// Pad reflect 1D - pads the first dimension with reflection
+///
+/// # Arguments
+/// * `tensor` - The tensor to pad
+/// * `src` - The source tensor
+/// * `pad_size` - Number of elements to pad on each side (total = 2 * pad_size)
+pub fn pad_reflect_1d(tensor: &mut crate::Tensor, src: &crate::Tensor, pad_size: i32) {
+    let src_data =
+        unsafe { std::slice::from_raw_parts(src.data as *const f32, src.nelements() as usize) };
+    let data = unsafe {
+        std::slice::from_raw_parts_mut(tensor.data as *mut f32, tensor.nelements() as usize)
+    };
+
+    let src_len: usize = src.ne[0] as usize;
+    let pad_before: usize = pad_size as usize;
+    let pad_after: usize = pad_size as usize;
+
+    // Fill the padding regions with reflected values
+    // Before padding: reflect from the start
+    for i in 0..pad_before {
+        let src_idx = (pad_before - 1 - i).min(src_len - 1);
+        data[i] = src_data[src_idx];
+    }
+
+    // Copy the original data
+    let data_start: usize = pad_before;
+    for i in 0..src.nelements() as usize {
+        data[data_start + i] = src_data[i];
+    }
+
+    // After padding: reflect from the end
+    let data_end: usize = data_start + src.nelements() as usize;
+    for i in 0..pad_after {
+        let src_idx = (src_len - 1 - (pad_after - 1 - i)).min(src_len - 1);
+        data[data_end + i] = src_data[src_idx];
+    }
 }
 
-/// TopK operation
-pub fn top_k_tensor(tensor: &mut crate::Tensor, k: usize) {
-    let _ = tensor;
-    let _ = k;
+/// TopK operation - selects the top k elements along the last dimension
+///
+/// For each row, selects the k largest elements and returns their indices (as i32)
+/// and optionally values. The output tensor should have shape [k, ne1, ne2, ne3].
+pub fn top_k_tensor(tensor: &mut crate::Tensor, src: &crate::Tensor, k: usize) {
+    let n: usize = src.ne[0] as usize;
+    let n_channels: usize = src.ne[1] as usize;
+    let n_batch: usize = src.ne[2] as usize * src.ne[3] as usize;
+
+    let indices_data = unsafe {
+        std::slice::from_raw_parts_mut(tensor.data as *mut i32, tensor.nelements() as usize)
+    };
+
+    // Work with f32 values from src
+    let src_data =
+        unsafe { std::slice::from_raw_parts(src.data as *const f32, src.nelements() as usize) };
+
+    let mut buf_values: Vec<f32> = vec![0.0; n];
+    let mut buf_indices: Vec<i32> = vec![0; n];
+
+    for batch in 0..n_batch {
+        for ch in 0..n_channels {
+            let batch_ch_usize = batch * n_channels + ch;
+            let src_offset = batch_ch_usize * n;
+
+            // Copy values and indices for this row
+            for i in 0..n {
+                buf_values[i] = unsafe { *(src_data.as_ptr().add(src_offset + i)) };
+                buf_indices[i] = i as i32;
+            }
+
+            // Partial sort to find top k (most efficient for small k)
+            // Create pairs of (value, index) and sort by value descending
+            let mut pairs: Vec<(f32, i32)> = buf_values[..n]
+                .iter()
+                .zip(buf_indices[..n].iter())
+                .map(|(&v, &i)| (v, i))
+                .collect();
+            pairs.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+            // Take top k and sort by original index
+            let output_k = k.min(n);
+            let mut top_k_pairs: Vec<(f32, i32)> = pairs[..output_k].to_vec();
+            top_k_pairs.sort_by(|a, b| a.1.cmp(&b.1));
+
+            // Copy indices back
+            for i in 0..output_k {
+                buf_indices[i] = top_k_pairs[i].1;
+            }
+
+            // Store top k indices in output
+            let output_k = k.min(n);
+            for i in 0..output_k {
+                let out_idx = i + batch_ch_usize * n;
+                if out_idx < indices_data.len() {
+                    indices_data[out_idx] = buf_indices[i];
+                }
+            }
+        }
+    }
 }
 
-/// Argsort operation
-pub fn argsort_tensor(tensor: &mut crate::Tensor, _descending: bool) {
-    let _ = tensor;
-    let _ = _descending;
+/// Argsort operation - returns indices that would sort the tensor
+///
+/// For each row, sorts all elements and returns the indices that would sort them.
+/// Output is an i32 tensor with the same shape as input.
+pub fn argsort_tensor(tensor: &mut crate::Tensor, src: &crate::Tensor, descending: bool) {
+    let n: usize = src.ne[0] as usize;
+    let n_channels: usize = src.ne[1] as usize;
+    let n_batch: usize = src.ne[2] as usize * src.ne[3] as usize;
+
+    let indices_data = unsafe {
+        std::slice::from_raw_parts_mut(tensor.data as *mut i32, tensor.nelements() as usize)
+    };
+
+    // Work with f32 values from src
+    let src_data =
+        unsafe { std::slice::from_raw_parts(src.data as *const f32, src.nelements() as usize) };
+
+    let mut buf_values: Vec<f32> = vec![0.0; n];
+    let mut buf_indices: Vec<i32> = vec![0; n];
+
+    for batch in 0..n_batch {
+        for ch in 0..n_channels {
+            let batch_ch_usize = batch * n_channels + ch;
+            let src_offset = batch_ch_usize * n;
+
+            // Copy values and indices
+            for i in 0..n {
+                buf_values[i] = unsafe { *(src_data.as_ptr().add(src_offset + i)) };
+                buf_indices[i] = i as i32;
+            }
+
+            // Sort by values
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let should_swap = if descending {
+                        buf_values[j] > buf_values[i]
+                    } else {
+                        buf_values[j] < buf_values[i]
+                    };
+                    if should_swap {
+                        buf_values.swap(i, j);
+                        buf_indices.swap(i, j);
+                    }
+                }
+            }
+
+            // Store indices
+            for i in 0..n {
+                let out_idx = i + batch_ch_usize * n;
+                if out_idx < indices_data.len() {
+                    indices_data[out_idx] = buf_indices[i];
+                }
+            }
+        }
+    }
 }
 
-/// Pool 1D operation
-pub fn pool_1d(tensor: &mut crate::Tensor, _src: &crate::Tensor, _pool_type: i32) {
-    let _ = tensor;
-    let _ = _src;
-    let _ = _pool_type;
+/// Pool 1D operation (max or average pooling)
+///
+/// Applies 1D pooling over an input tensor.
+/// The input is expected to have shape [ne0, ne1, ne2, ne3] where:
+/// - ne0 is the sequence length
+/// - ne1 is the batch/channel dimension
+/// - ne2, ne3 are batch dimensions
+pub fn pool_1d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) {
+    use crate::types::PoolOp;
+
+    // Determine pool operation from type
+    let is_max = pool_type == PoolOp::Max as i32;
+    let is_avg = pool_type == PoolOp::Avg as i32;
+
+    // Get kernel size, stride, and padding from op_params
+    let ksize = tensor.op_params[0] as i64;
+    let stride = tensor.op_params[1] as i64;
+    let padding = tensor.op_params[2] as i64;
+
+    let n_elements = tensor.nelements() as usize;
+    let data = unsafe { std::slice::from_raw_parts_mut(tensor.data as *mut f32, n_elements) };
+
+    // Input data
+    let src_data =
+        unsafe { std::slice::from_raw_parts(src.data as *const f32, src.nelements() as usize) };
+
+    // Iterate over each batch and channel
+    let batch_size = src.ne[2] as i64 * src.ne[3] as i64;
+    let channels = src.ne[1];
+    let input_len = src.ne[0];
+
+    for batch in 0..batch_size {
+        for ch in 0..channels {
+            let batch_ch = batch * channels as i64 + ch as i64;
+            let input_offset = (batch_ch * input_len as i64) as usize;
+            let output_len = tensor.ne[0] as usize;
+
+            for out_pos in 0..output_len {
+                let out_pos_i = out_pos as i64;
+                let start = (out_pos_i * stride - padding).max(0) as usize;
+                let end = (((out_pos_i + 1) * stride).min(ksize + (start as i64)))
+                    .max((start as i64) + 1) as usize;
+                let end = end.min(input_len as usize);
+
+                if is_max {
+                    let mut max_val = f32::NEG_INFINITY;
+                    for i in start..end {
+                        let val = unsafe { *(src_data.as_ptr().add(input_offset + i as usize)) };
+                        if val > max_val {
+                            max_val = val;
+                        }
+                    }
+                    data[out_pos + (batch_ch as usize) * output_len] = max_val;
+                } else if is_avg {
+                    let mut sum = 0.0;
+                    let count = (end - start) as f32;
+                    if count > 0.0 {
+                        for i in start..end {
+                            sum += unsafe { *(src_data.as_ptr().add(input_offset + i as usize)) };
+                        }
+                        data[out_pos + (batch_ch as usize) * output_len] = sum / count;
+                    }
+                } else {
+                    // Default to max pooling
+                    let mut max_val = f32::NEG_INFINITY;
+                    for i in start..end {
+                        let val = unsafe { *(src_data.as_ptr().add(input_offset + i as usize)) };
+                        if val > max_val {
+                            max_val = val;
+                        }
+                    }
+                    data[out_pos + (batch_ch as usize) * output_len] = max_val;
+                }
+            }
+        }
+    }
 }
 
-/// Pool 2D operation
-pub fn pool_2d(tensor: &mut crate::Tensor, _src: &crate::Tensor, _pool_type: i32) {
-    let _ = tensor;
-    let _ = _src;
-    let _ = _pool_type;
+/// Pool 2D operation (max or average pooling)
+///
+/// Applies 2D pooling over an input tensor.
+/// The input is expected to have shape [ne0, ne1, ne2, ne3] where:
+/// - ne0 is height
+/// - ne1 is width
+/// - ne2 is channels
+/// - ne3 is batch
+pub fn pool_2d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) {
+    use crate::types::PoolOp;
+
+    // Determine pool operation from type
+    let is_max = pool_type == PoolOp::Max as i32;
+    let is_avg = pool_type == PoolOp::Avg as i32;
+
+    // Get kernel size, stride, and padding from op_params
+    let ksize_h = tensor.op_params[0] as i64;
+    let ksize_w = tensor.op_params[1] as i64;
+    let stride_h = tensor.op_params[2] as i64;
+    let stride_w = tensor.op_params[3] as i64;
+    let padding_h = tensor.op_params[4] as i64;
+    let padding_w = tensor.op_params[5] as i64;
+
+    let n_elements = tensor.nelements() as usize;
+    let data = unsafe { std::slice::from_raw_parts_mut(tensor.data as *mut f32, n_elements) };
+
+    // Input data
+    let src_data =
+        unsafe { std::slice::from_raw_parts(src.data as *const f32, src.nelements() as usize) };
+
+    let src_h = src.ne[0];
+    let src_w = src.ne[1];
+    let channels = src.ne[2];
+    let batch_size = src.ne[3];
+
+    let dst_h = tensor.ne[0];
+    let dst_w = tensor.ne[1];
+
+    for batch in 0..batch_size {
+        for ch in 0..channels {
+            let batch_ch = batch as i64 * channels as i64 + ch as i64;
+            let dst_hw = dst_h as i64 * dst_w as i64;
+            let src_hw = src_h as i64 * src_w as i64;
+
+            for dst_y in 0..dst_h {
+                for dst_x in 0..dst_w {
+                    let src_y_start = (dst_y as i64 * stride_h - padding_h).max(0);
+                    let src_x_start = (dst_x as i64 * stride_w - padding_w).max(0);
+                    let src_y_end = (src_y_start + ksize_h).min(src_h as i64);
+                    let src_x_end = (src_x_start + ksize_w).min(src_w as i64);
+
+                    let src_y_start = src_y_start as usize;
+                    let src_y_end = src_y_end as usize;
+                    let src_x_start = src_x_start as usize;
+                    let src_x_end = src_x_end as usize;
+
+                    let dst_idx = batch_ch as usize * dst_hw as usize
+                        + dst_y as usize * dst_w as usize
+                        + dst_x as usize;
+
+                    if is_max {
+                        let mut max_val = f32::NEG_INFINITY;
+                        for src_y in src_y_start..src_y_end {
+                            for src_x in src_x_start..src_x_end {
+                                let src_idx = (batch_ch as usize * src_hw as usize
+                                    + src_y * src_w as usize
+                                    + src_x) as usize;
+                                let val = unsafe { *(src_data.as_ptr().add(src_idx)) };
+                                if val > max_val {
+                                    max_val = val;
+                                }
+                            }
+                        }
+                        data[dst_idx] = max_val;
+                    } else if is_avg {
+                        let mut sum = 0.0;
+                        let count = ((src_y_end - src_y_start) * (src_x_end - src_x_start)) as f32;
+                        if count > 0.0 {
+                            for src_y in src_y_start..src_y_end {
+                                for src_x in src_x_start..src_x_end {
+                                    let src_idx = (batch_ch as usize * src_hw as usize
+                                        + src_y * src_w as usize
+                                        + src_x)
+                                        as usize;
+                                    sum += unsafe { *(src_data.as_ptr().add(src_idx)) };
+                                }
+                            }
+                            data[dst_idx] = sum / count;
+                        }
+                    } else {
+                        // Default to max pooling
+                        let mut max_val = f32::NEG_INFINITY;
+                        for src_y in src_y_start..src_y_end {
+                            for src_x in src_x_start..src_x_end {
+                                let src_idx = (batch_ch as usize * src_hw as usize
+                                    + src_y * src_w as usize
+                                    + src_x) as usize;
+                                let val = unsafe { *(src_data.as_ptr().add(src_idx)) };
+                                if val > max_val {
+                                    max_val = val;
+                                }
+                            }
+                        }
+                        data[dst_idx] = max_val;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// SinCos tensor operation
@@ -1180,6 +1535,63 @@ mod tests {
         (tensor, f32_ptr)
     }
 
+    fn create_f32_tensor_4d(
+        ne0: i64,
+        ne1: i64,
+        ne2: i64,
+        ne3: i64,
+        data: Option<&[f32]>,
+    ) -> (crate::Tensor, *mut f32) {
+        let ne = ne0 * ne1 * ne2 * ne3;
+        let mut tensor = crate::Tensor::new(Type::F32, &[ne0, ne1, ne2, ne3]);
+        let layout = Layout::from_size_align(ne as usize * 4, 4).unwrap();
+        let ptr = unsafe { alloc(layout) };
+        if ptr.is_null() {
+            panic!("Allocation failed");
+        }
+
+        let f32_ptr = ptr as *mut f32;
+
+        if let Some(initial_data) = data {
+            let slice = unsafe { std::slice::from_raw_parts_mut(f32_ptr, ne as usize) };
+            for i in 0..ne as usize {
+                slice[i] = initial_data[i];
+            }
+        } else {
+            unsafe {
+                std::ptr::write_bytes(ptr, 0, ne as usize * 4);
+            }
+        }
+
+        tensor.data = ptr as *mut std::ffi::c_void;
+        (tensor, f32_ptr)
+    }
+
+    fn create_i32_tensor(ne: i64, data: Option<&[i32]>) -> (crate::Tensor, *mut i32) {
+        let mut tensor = crate::Tensor::new(Type::I32, &[ne, 0, 0, 0]);
+        let layout = Layout::from_size_align(ne as usize * 4, 4).unwrap();
+        let ptr = unsafe { alloc(layout) };
+        if ptr.is_null() {
+            panic!("Allocation failed");
+        }
+
+        let i32_ptr = ptr as *mut i32;
+
+        if let Some(initial_data) = data {
+            let slice = unsafe { std::slice::from_raw_parts_mut(i32_ptr, ne as usize) };
+            for i in 0..ne as usize {
+                slice[i] = initial_data[i];
+            }
+        } else {
+            unsafe {
+                std::ptr::write_bytes(ptr, 0, ne as usize * 4);
+            }
+        }
+
+        tensor.data = ptr as *mut std::ffi::c_void;
+        (tensor, i32_ptr)
+    }
+
     #[test]
     fn test_dup_tensor() {
         let (src, src_ptr) = create_f32_tensor(5, Some(&[1.0, 2.0, 3.0, 4.0, 5.0]));
@@ -1331,5 +1743,149 @@ mod tests {
         unsafe {
             dealloc(ptr as *mut u8, Layout::from_size_align(20, 4).unwrap());
         }
+    }
+
+    #[test]
+    fn test_pool_1d_max() {
+        let (src_tensor, _) = create_f32_tensor_4d(4, 1, 1, 1, Some(&[1.0, 3.0, 2.0, 4.0]));
+        let mut dst_tensor = create_f32_tensor_4d(2, 1, 1, 1, None).0;
+        // kernel_size=2, stride=2, padding=0
+        dst_tensor.op_params[0] = 2;
+        dst_tensor.op_params[1] = 2;
+        dst_tensor.op_params[2] = 0;
+
+        pool_1d(&mut dst_tensor, &src_tensor, 0); // 0 = Max
+
+        let result = unsafe { std::slice::from_raw_parts(dst_tensor.data as *const f32, 2) };
+        assert!((result[0] - 3.0_f32).abs() < f32::EPSILON); // max(1, 3) = 3
+        assert!((result[1] - 4.0_f32).abs() < f32::EPSILON); // max(2, 4) = 4
+    }
+
+    #[test]
+    fn test_pool_2d_max() {
+        let (src_tensor, _) = create_f32_tensor_4d(
+            4,
+            4,
+            1,
+            1,
+            Some(&[
+                1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0,
+                16.0,
+            ]),
+        );
+        let mut dst_tensor = create_f32_tensor_4d(2, 2, 1, 1, None).0;
+        // kernel_size=(2,2), stride=(2,2), padding=(0,0)
+        dst_tensor.op_params[0] = 2;
+        dst_tensor.op_params[1] = 2;
+        dst_tensor.op_params[2] = 2;
+        dst_tensor.op_params[3] = 2;
+        dst_tensor.op_params[4] = 0;
+        dst_tensor.op_params[5] = 0;
+
+        pool_2d(&mut dst_tensor, &src_tensor, 0); // 0 = Max
+
+        let result = unsafe { std::slice::from_raw_parts(dst_tensor.data as *const f32, 4) };
+        assert!((result[0] - 6.0_f32).abs() < f32::EPSILON); // max of top-left 2x2
+        assert!((result[1] - 8.0_f32).abs() < f32::EPSILON); // max of top-right 2x2
+        assert!((result[2] - 14.0_f32).abs() < f32::EPSILON); // max of bottom-left 2x2
+        assert!((result[3] - 16.0_f32).abs() < f32::EPSILON); // max of bottom-right 2x2
+    }
+
+    #[test]
+    fn test_argsort_ascending() {
+        let (src_tensor, _) = create_f32_tensor_4d(5, 1, 1, 1, Some(&[3.0, 1.0, 4.0, 1.0, 5.0]));
+        let mut dst_tensor = create_i32_tensor(5, None).0;
+        argsort_tensor(&mut dst_tensor, &src_tensor, false); // ascending
+
+        let result = unsafe { std::slice::from_raw_parts(dst_tensor.data as *const i32, 5) };
+        // Sorted indices for [3,1,4,1,5] ascending: [1,3,0,2,4]
+        assert_eq!(result[0], 1); // value 1.0
+        assert_eq!(result[1], 3); // value 1.0
+        assert_eq!(result[2], 0); // value 3.0
+        assert_eq!(result[3], 2); // value 4.0
+        assert_eq!(result[4], 4); // value 5.0
+    }
+
+    #[test]
+    fn test_top_k() {
+        let (src_tensor, _) = create_f32_tensor_4d(5, 1, 1, 1, Some(&[3.0, 1.0, 4.0, 1.0, 5.0]));
+        let k: usize = 3;
+        let mut dst_tensor = create_i32_tensor(k as i64, None).0;
+        top_k_tensor(&mut dst_tensor, &src_tensor, k);
+
+        let result = unsafe { std::slice::from_raw_parts(dst_tensor.data as *const i32, 3) };
+        // Top 3 indices sorted by original index: [0, 2, 4] (values: 3, 4, 5)
+        assert_eq!(result[0], 0); // value 3.0
+        assert_eq!(result[1], 2); // value 4.0
+        assert_eq!(result[2], 4); // value 5.0
+    }
+
+    #[test]
+    fn test_pad_tensor() {
+        let (src_tensor, _) = create_f32_tensor_4d(3, 1, 1, 1, Some(&[1.0, 2.0, 3.0]));
+        let mut dst_tensor = create_f32_tensor_4d(7, 1, 1, 1, None).0;
+        pad_tensor(&mut dst_tensor, &src_tensor, 2, 2);
+
+        let result = unsafe { std::slice::from_raw_parts(dst_tensor.data as *const f32, 7) };
+        assert_eq!(result[0], 0.0); // pad
+        assert_eq!(result[1], 0.0); // pad
+        assert_eq!(result[2], 1.0); // original
+        assert_eq!(result[3], 2.0); // original
+        assert_eq!(result[4], 3.0); // original
+        assert_eq!(result[5], 0.0); // pad
+        assert_eq!(result[6], 0.0); // pad
+    }
+
+    #[test]
+    fn test_pad_reflect_1d() {
+        let (src_tensor, _) = create_f32_tensor_4d(3, 1, 1, 1, Some(&[1.0, 2.0, 3.0]));
+        let mut dst_tensor = create_f32_tensor_4d(7, 1, 1, 1, None).0;
+        pad_reflect_1d(&mut dst_tensor, &src_tensor, 2);
+
+        let result = unsafe { std::slice::from_raw_parts(dst_tensor.data as *const f32, 7) };
+        // Reflection: [2, 1, 1, 2, 3, 2, 3] (symmetric padding)
+        assert_eq!(result[0], 2.0); // reflect of src[1]
+        assert_eq!(result[1], 1.0); // reflect of src[0]
+        assert_eq!(result[2], 1.0); // original src[0]
+        assert_eq!(result[3], 2.0); // original src[1]
+        assert_eq!(result[4], 3.0); // original src[2]
+        assert_eq!(result[5], 2.0); // reflect of src[1]
+        assert_eq!(result[6], 3.0); // reflect of src[2]
+    }
+
+    #[test]
+    fn test_roll_tensor() {
+        let (src_tensor, _) = create_f32_tensor_4d(5, 1, 1, 1, Some(&[1.0, 2.0, 3.0, 4.0, 5.0]));
+        let (mut dst_tensor, _) = create_f32_tensor_4d(5, 1, 1, 1, None);
+        roll_tensor(&mut dst_tensor, &src_tensor, 2, 0);
+
+        let result = unsafe { std::slice::from_raw_parts(dst_tensor.data as *const f32, 5) };
+        // Rolled by 2 (left shift): result[i] = src[(i + 2) % 5]
+        // [3, 4, 5, 1, 2]
+        assert!(
+            (result[0] - 3.0_f32).abs() < f32::EPSILON,
+            "result[0] = {}",
+            result[0]
+        );
+        assert!(
+            (result[1] - 4.0_f32).abs() < f32::EPSILON,
+            "result[1] = {}",
+            result[1]
+        );
+        assert!(
+            (result[2] - 5.0_f32).abs() < f32::EPSILON,
+            "result[2] = {}",
+            result[2]
+        );
+        assert!(
+            (result[3] - 1.0_f32).abs() < f32::EPSILON,
+            "result[3] = {}",
+            result[3]
+        );
+        assert!(
+            (result[4] - 2.0_f32).abs() < f32::EPSILON,
+            "result[4] = {}",
+            result[4]
+        );
     }
 }

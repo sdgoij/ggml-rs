@@ -852,24 +852,43 @@ pub fn fill(a: &Tensor, value: f32) -> Tensor {
     result
 }
 
-/// Pad tensor
-pub fn pad(a: &Tensor, _padding: &[i64; 8]) -> Tensor {
-    let mut result = Tensor::new(a.type_, &a.ne);
+/// Pad tensor - pads the first dimension with zeros
+///
+/// # Arguments
+/// * `a` - Input tensor
+/// * `padding` - Array of 8 padding values [pad_before, pad_after, ...]
+pub fn pad(a: &Tensor, padding: &[i64; 8]) -> Tensor {
+    let ne = [a.ne[0] + padding[0] + padding[1], a.ne[1], a.ne[2], a.ne[3]];
+    let mut result = Tensor::new(a.type_, &ne);
     result.op = Op::Pad;
+    result.op_params[0] = padding[0] as i32;
+    result.op_params[1] = padding[1] as i32;
     result
 }
 
 /// Pad with reflection along 1D
-pub fn pad_reflect_1d(a: &Tensor, _padding: &[i64; 2]) -> Tensor {
-    let mut result = Tensor::new(a.type_, &a.ne);
+///
+/// # Arguments
+/// * `a` - Input tensor
+/// * `padding` - Array of 2 padding values [pad_before, pad_after]
+pub fn pad_reflect_1d(a: &Tensor, padding: &[i64; 2]) -> Tensor {
+    let ne = [a.ne[0] + padding[0] + padding[1], a.ne[1], a.ne[2], a.ne[3]];
+    let mut result = Tensor::new(a.type_, &ne);
     result.op = Op::PadReflect1D;
+    result.op_params[0] = padding[0] as i32;
     result
 }
 
-/// Roll tensor
-pub fn roll(a: &Tensor, _shifts: &[i64; 4]) -> Tensor {
+/// Roll tensor - circular shifts elements along specified axes
+///
+/// # Arguments
+/// * `a` - Input tensor
+/// * `shifts` - Array of 4 shift values [axis0_shift, axis1_shift, axis2_shift, axis3_shift]
+pub fn roll(a: &Tensor, shifts: &[i64; 4]) -> Tensor {
     let mut result = Tensor::new(a.type_, &a.ne);
     result.op = Op::Roll;
+    // Store shifts in op_params (only first one for now)
+    result.op_params[0] = shifts[0] as i32;
     result
 }
 
@@ -897,21 +916,32 @@ pub fn interpolate(
 }
 
 /// 2D pooling
+///
+/// Applies pooling over the first two dimensions of the input tensor.
+///
+/// # Arguments
+/// * `a` - Input tensor
+/// * `ksize_h` - Kernel height for pooling
+/// * `ksize_w` - Kernel width for pooling
+/// * `stride_h` - Stride height for pooling
+/// * `stride_w` - Stride width for pooling
+/// * `padding_h` - Padding height
+/// * `padding_w` - Padding width
 pub fn pool_2d(
     a: &Tensor,
-    _ksize_h: i32,
-    _ksize_w: i32,
-    _stride_h: i32,
-    _stride_w: i32,
-    _padding_h: i32,
-    _padding_w: i32,
+    ksize_h: i32,
+    ksize_w: i32,
+    stride_h: i32,
+    stride_w: i32,
+    padding_h: i32,
+    padding_w: i32,
 ) -> Tensor {
-    let k_h = _ksize_h as i64;
-    let k_w = _ksize_w as i64;
-    let s_h = _stride_h as i64;
-    let s_w = _stride_w as i64;
-    let p_h = _padding_h as i64;
-    let p_w = _padding_w as i64;
+    let k_h = ksize_h as i64;
+    let k_w = ksize_w as i64;
+    let s_h = stride_h as i64;
+    let s_w = stride_w as i64;
+    let p_h = padding_h as i64;
+    let p_w = padding_w as i64;
     let ne = [
         (a.ne[0] - k_h + 2 * p_h) / s_h + 1,
         (a.ne[1] - k_w + 2 * p_w) / s_w + 1,
@@ -920,10 +950,25 @@ pub fn pool_2d(
     ];
     let mut result = Tensor::new(Type::F32, &ne);
     result.op = Op::Pool2D;
+    // Store kernel size, stride, and padding in op_params
+    result.op_params[0] = ksize_h;
+    result.op_params[1] = ksize_w;
+    result.op_params[2] = stride_h;
+    result.op_params[3] = stride_w;
+    result.op_params[4] = padding_h;
+    result.op_params[5] = padding_w;
     result
 }
 
 /// 1D pooling
+///
+/// Applies pooling over the first dimension of the input tensor.
+///
+/// # Arguments
+/// * `a` - Input tensor
+/// * `ksize` - Kernel size for pooling
+/// * `stride` - Stride for pooling
+/// * `padding` - Padding to apply
 pub fn pool_1d(a: &Tensor, ksize: i32, stride: i32, padding: i32) -> Tensor {
     let ne = [
         (a.ne[0] - ksize as i64 + 2 * padding as i64) / stride as i64 + 1,
@@ -933,6 +978,10 @@ pub fn pool_1d(a: &Tensor, ksize: i32, stride: i32, padding: i32) -> Tensor {
     ];
     let mut result = Tensor::new(Type::F32, &ne);
     result.op = Op::Pool1D;
+    // Store kernel size, stride, and padding in op_params
+    result.op_params[0] = ksize;
+    result.op_params[1] = stride;
+    result.op_params[2] = padding;
     result
 }
 
