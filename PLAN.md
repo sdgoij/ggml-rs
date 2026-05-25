@@ -11,9 +11,9 @@ Port Remaining ggml C++ Code to Rust
 | Core types (Type, Op, UnaryOp, etc.) | 40 | 40 | 100% |
 | Tensor struct & methods | 30+ | 30+ | 100% |
 | Quantization block types | 29 | 31 | 94% |
-| Quantized vec_dot SIMD | 2 | 9 | 22% |
+| Quantized vec_dot SIMD | 11 | 17 | 65% |
 | Unary ops | 22 | 22 | 100% |
-| Binary ops | 15 | 18 | 83% |
+| Binary ops | 15 | 22 | 68% |
 | Reduction ops (forward) | 5 | 5 | 100% |
 | Reduction ops (backward) | 4 | 4 | 100% |
 | Normalization ops | 7 | 7 | 100% |
@@ -25,8 +25,8 @@ Port Remaining ggml C++ Code to Rust
 | Loss functions | 2 | 2 | 100% |
 | GGUF read/write | 2 | 2 | 100% |
 | Threading primitives | 4 | 4 | 100% |
-| Tensor utils | 7 | 8 | 88% |
-| Graph API | 7 | 9 | 78% |
+| Tensor utils | 7 | 11 | 64% |
+| Graph API | 7 | 13 | 54% |
 | System info (CPU) | 1 | 1 | 100% |
 | Backend types | 5 | 6 | 83% |
 | Backend allocator | 9 | 9 | 100% |
@@ -88,6 +88,10 @@ Port Remaining ggml C++ Code to Rust
 - [x] `swap` — dimension swapping *(implemented with coordinate decomposition/recomposition)*
 - [x] `add_id` gradient / backward pass *(`execute_binary_add_id_back`)*
 - [x] `add1` broadcast add backward *(`execute_binary_add1_back`)*
+- [ ] `DivInt` binary op — integer division (a/b truncated to i32) *(`BinaryOp::DivInt` exists in enum with stub in `apply_binary_op_f32`; needs proper implementation in `execute_binary_f32` and `execute_binary_f16`)*
+- [ ] `Concat` binary op — tensor concatenation along axis *(`BinaryOp::Concat` exists in enum; needs full concat implementation in `execute_binary_f32` reading axis from op_params)*
+- [ ] `Repeat` binary op — repeat src0 along src1's shape *(`BinaryOp::Repeat` exists in enum; needs repeat/broadcast implementation)*
+- [ ] `Axes` binary op — specify broadcast axes *(`BinaryOp::Axes` exists in enum; needs axis-aware repeat implementation)*
 
 #### 3.2 Reduction Operations (`src/backend/cpu/reduction_ops.rs`)
 - [x] `argmax` implementation *(`execute_argmax_f32` in `reduction_ops.rs`)*
@@ -138,6 +142,11 @@ Port Remaining ggml C++ Code to Rust
 - [x] **Q6_K SIMD dot products** (*`vec_dot_q6_k_f32` with scalar fallback + SIMD variants in `simd/`)*
 - [x] **Q8_K SIMD dot products** (*`vec_dot_q8_k_f32` with scalar fallback + SIMD variants in `simd/`)*
 - [x] **IQ format SIMD dot products** — IQ1_S, IQ2_S, IQ3_S, IQ4_XS (*`vec_dot_iq1_s_f32`, `vec_dot_iq2_s_f32`, `vec_dot_iq3_s_f32`, `vec_dot_iq4_xs_f32` with scalar fallback + SIMD variants in `simd/`)*
+- [ ] **IQ5_K SIMD dot products** — IQ5_K format (*`vec_dot_iq5_k_f32` with scalar fallback + SIMD variants for AVX2/AVX512/NEON, matching ggml's IQ5_K block structure)*
+- [ ] **IQ6_S SIMD dot products** — IQ6_S format (*`vec_dot_iq6_s_f32` with scalar fallback + SIMD variants for AVX2/AVX512/NEON, matching ggml's IQ6_S block structure)*
+- [ ] **MXFP4/NVFP4 SIMD dot products** — MXFP4, NVFP4 (*`vec_dot_mxfp4_f32`, `vec_dot_nvfp4_f32` with SIMD variants for AVX2/AVX512/NEON)*
+- [ ] **Q5_K AVX-512 specialized kernels** — dedicated AVX-512 vec_dot_q5_k implementation (*currently falls through to scalar; add AVX-512 specific 32-element unrolled kernel in `simd/avx512/`)*
+- [ ] **Q6_K AVX-512 specialized kernels** — dedicated AVX-512 vec_dot_q6_k implementation (*currently falls through to scalar; add AVX-512 specific kernel in `simd/avx512/`)*
 
 #### 5.2 Quantization
 - [x] **All quantization block types** — Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q8_1 (*with `dequantize`/`quantize` in `quant.rs`)*
@@ -197,6 +206,12 @@ Port Remaining ggml C++ Code to Rust
 - [x] **`ggml_is_contiguous`** — full contiguity checks (*`is_contiguous`/`is_contiguous_1`/`is_contiguous_2`/`is_contiguously_allocated`/`is_contiguous_rows` in `tensor.rs`)*
 - [x] **`ggml_element_size`** — element size lookup
 - [x] **`ggml_is_contiguous_channels`** — channel contiguity (*`is_contiguous_channels` in `tensor.rs`*)
+- [ ] **`ggml_nelements`** — total number of elements in tensor (*exists as `nelements` method on `Tensor` but not as standalone function matching `ggml_nelements` API*)
+- [ ] **`ggml_is_leading_contiguous`** — check if leading dimensions are contiguous (*not yet implemented; needs stride comparison for dims 0..k)*
+- [ ] **`ggml_is_contiguous_dim_k`** — check contiguity up to dimension k (*not yet implemented; generic version of is_contiguous_1/is_contiguous_2 for arbitrary k)*
+- [ ] **`ggml_is_view_of`** — check if tensor is a view of a specific source tensor (*`view_src` check exists but no formal `is_view_of` function to compare against a specific pointer)*
+- [ ] **`ggml_is_transposed`** — check if tensor has the transpose bit set (*not yet implemented as separate function; currently only accessible via raw `is_transposed` field on tensor)*
+- [ ] **`ggml_is_permuted`** — check if tensor has the permuted bit set (*not yet implemented as separate function; currently only accessible via raw `is_permuted` field on tensor)*
 
 #### 7.3 Graph API
 - [x] **`ggml_new_graph`** — graph creation (*`Graph::new` in `graph.rs`*)
@@ -206,6 +221,10 @@ Port Remaining ggml C++ Code to Rust
 - [x] **`ggml_build_backward`** — backward graph building (*`build_backward` in `graph.rs`*)
 - [x] **`ggml_graph_cpy`** — graph copy (*`graph_cpy` in `graph.rs`*)
 - [x] **`ggml_graph_view`** — graph view (*`graph_view` in `graph.rs`*)
+- [ ] **`ggml_graph_size`** — return number of nodes in graph (*not yet implemented; graph has `n_nodes` field but no public accessor function*)
+- [ ] **`ggml_graph_mem_size`** — return minimum memory size for graph (*not yet implemented; needs to walk graph and compute max tensor memory requirement*)
+- [ ] **`ggml_graph_dup`** — deep copy of graph with new node allocations (*not yet implemented; `graph_cpy` does shallow copy*)
+- [ ] **`ggml_graph_reset`** — reset graph nodes to zero (*not yet implemented; clear graph and reset all node tensors*)
 
 ### Phase 8: Optimizer & Advanced Features
 
@@ -238,36 +257,79 @@ Port Remaining ggml C++ Code to Rust
 - [x] **Parallel unary/binary ops** — SIMD + parallel execution (*`parallel_ops/unary_binary.rs`*)
 - [x] **Thread-local work buffers** — avoid allocation during compute (*`work_buffer.rs` with `WorkBuffer`, `ParallelWorkBuffer`, `SharedWorkBuffer`*)
 
-### Phase 10: GGML C++ Integration (Optional)
+### Phase 10: Testing & Validation
 
-#### 10.1 FFI Bridge
-- [ ] **`ggml.h` FFI bindings** — FFI interface to C++ ggml library
-- [ ] **Gradual migration** — ability to call through to C++ ggml
-- [ ] **Mixed backend** — Rust types wrapping C++ ggml tensors
-
-#### 10.2 Build System
-- [ ] **Cargo build for ggml** — compile ggml C++ as dependency
-- [ ] **Feature flags** — `--features cuda`, `--features metal`, etc.
-- [ ] **Link-time optimization** — LTO for optimal performance
-
-### Phase 11: Testing & Validation
-
-#### 11.1 Numerical Validation
+#### 10.1 Numerical Validation
 - [ ] **Test suite parity** — run ggml's C++ tests against Rust implementation
 - [ ] **Numerical comparison** — verify output matches C++ ggml within tolerance
 - [ ] **Edge case testing** — zero-size, scalar, large tensors
 - [ ] **Quantization accuracy** — verify quantized outputs match
 
-#### 11.2 Performance Benchmarks
+#### 10.2 Performance Benchmarks
 - [ ] **Matmul benchmarks** — compare against BLAS and C++ ggml
 - [ ] **Operation benchmarks** — per-operation throughput
 - [ ] **Memory benchmarks** — allocation patterns and cache behavior
 - [ ] **SIMD benchmarks** — measure SIMD speedup per operation
 
-### Phase 12: Documentation & API Stability
+### Phase 11: Documentation & API Stability
 
 - [x] **Rustdoc documentation** — docstrings in `lib.rs`, core modules
 - [ ] **Migration guide** — C API to Rust API mapping
 - [ ] **Examples** — LLM inference, training loops
 - [ ] **Stable API** — version 1.0 API surface
 - [ ] **FFI stability** — C-compatible export for interop
+
+---
+
+## Pending Implementation Tasks (Detailed)
+
+### Quantized vec_dot SIMD (`src/backend/cpu/simd/`)
+- [ ] **IQ5_K vec_dot** — implement `vec_dot_iq5_k_f32` with dispatch, scalar fallback, and AVX2/AVX512/NEON kernels
+- [ ] **IQ6_S vec_dot** — implement `vec_dot_iq6_s_f32` with dispatch, scalar fallback, and AVX2/AVX512/NEON kernels
+- [ ] **MXFP4 vec_dot** — implement `vec_dot_mxfp4_f32` with SIMD kernels
+- [ ] **NVFP4 vec_dot** — implement `vec_dot_nvfp4_f32` with SIMD kernels
+- [ ] **Q5_K AVX-512 specialized kernel** — dedicated AVX-512 kernel in `simd/avx512/` (currently dispatches to scalar)
+- [ ] **Q6_K AVX-512 specialized kernel** — dedicated AVX-512 kernel in `simd/avx512/` (currently dispatches to scalar)
+
+### Binary Operations (`src/backend/cpu/binary_ops.rs`)
+- [ ] **DivInt op** — integer division (truncate a/b to i32, then back to f32); implement in `execute_binary_f32`, `execute_binary_f16`, `execute_binary_bf16`
+- [ ] **Concat op** — tensor concatenation along axis specified in `op_params[0]`; full implementation needed in `execute_binary_f32`
+- [ ] **Repeat op** — repeat src0 along dimensions where src0.shape != src1.shape; implement with axis-aware broadcasting
+- [ ] **Axes op** — specify broadcast axes for repeat; implement with explicit axis list from `op_params`
+
+### Core API (`src/tensor.rs`, `src/lib.rs`)
+- [ ] **`is_view_of`** — standalone function/method to check if tensor is a view of a specific source pointer
+- [ ] **`is_transposed`** — public accessor for the `is_transposed` bit flag
+- [ ] **`is_permuted`** — public accessor for the `is_permuted` bit flag
+- [ ] **`nelements`** — standalone `ggml_nelements(tensor)` function (method exists on `Tensor`)
+- [ ] **`is_leading_contiguous(k)`** — check contiguity for leading k dimensions
+- [ ] **`is_contiguous_dim_k(k)`** — generic contiguity check up to dimension k
+
+### Graph API (`src/graph.rs`)
+- [ ] **`graph_size(graph)`** — public accessor returning `graph.n_nodes`
+- [ ] **`graph_mem_size(graph)`** — walk graph nodes and compute max tensor memory requirement
+- [ ] **`graph_dup(graph)`** — deep copy with new node allocations (separate from `graph_cpy` which is shallow)
+- [ ] **`graph_reset(graph)`** — reset all graph nodes to zero state
+
+### Additional Missing Features
+- [ ] **LayerNorm** — forward pass (enum exists but no implementation in `normalization.rs`)
+- [ ] **LayerNorm backward** — gradient computation for layer normalization
+- [ ] **Pool1D implementation** — pooling operation forward pass
+- [ ] **Pool2D implementation** — pooling operation forward pass
+- [ ] **Argsort implementation** — sorting tensor indices
+- [ ] **TopK implementation** — select top-k elements
+- [ ] **Tri / SolveTri** — triangular matrix operations
+- [ ] **MulAdd** — fused multiply-add (c = a*b + c)
+- [ ] **SinCos** — sin/cos pair computation
+- [ ] **FWHT** — fast Walsh-Hadamard Transform
+- [ ] **SSMConv / SSMScan** — state-space model operations
+- [ ] **RWKV WKV6 / WKV7** — RWKV kernel variants
+- [ ] **GatedLinearAttn / GatedDeltaNet** — gated attention operations
+- [ ] **TimestepEmbedding** — sinusoidal timestep embedding
+- [ ] **Pad / PadReflect1D** — padding operations
+- [ ] **Roll** — tensor rolling
+- [ ] **Arange** — range generation
+- [ ] **Upscale / Interpolate** — tensor scaling/interpolation
+- [ ] **WinPart / WinUnpart** — window partition/unpartition
+- [ ] **GetRelPos / AddRelPos** — relative position embeddings
+- [ ] **MulMatId** — indirect matrix multiplication (stub exists)
