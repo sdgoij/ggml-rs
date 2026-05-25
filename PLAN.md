@@ -32,7 +32,8 @@ Port Remaining ggml C++ Code to Rust
 | Backend allocator | 9 | 9 | 100% |
 | Backend scheduler | 9 | 9 | 100% |
 | HBM support | 6 | 6 | 100% |
-| **PLAN tasks completed** | **~95** | **~140** | **~68%** |
+| Repack operations | 1 | 1 | 100% |
+| **PLAN tasks completed** | **~96** | **~141** | **~68%** |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -152,7 +153,10 @@ Port Remaining ggml C++ Code to Rust
 - [x] **Llamafile SIMD** — integrate llamafile's optimized SIMD kernels (*`src/backend/cpu/llamafile/`: sibling module to `amx`, with AVX2, AVX-512, and NEON optimized kernels with aggressive loop unrolling)*
 - [ ] **Kleidiai** — KLI vectorized quantization kernels *(skipped for now: no external FFI deps)*
 - [x] **HBM (High Bandwidth Memory)** — high-bandwidth memory support (*`src/hbm/`: HBM buffer types, memory pools, platform-specific memory discovery, aligned allocation)*
-- [ ] **Repack operations** — tensor repacking for optimal cache usage
+- [x] **Repack operations** — tensor repacking for optimal cache usage (*`src/backend/cpu/repack/`: repacked block types for Q4_0, Q8_0, Q4_K, Q2_K, Q5_K, Q6_K, IQ4_NL, MXFP4; GEMV/GEMM repack functions for interleaved block layouts)*
+  - [ ] **Integration with matmul** — wire repack functions into `matmul.rs`/`multmul.rs` to use repacked buffers during quantized GEMM operations
+  - [ ] **Full Q4_K 8x4 & Q5_K 8x4 support** — add 8x4 repack variants for Q4_K and Q5_K (currently only 8x8 and 16x1 implemented)
+  - [ ] **Performance benchmarks** — add benchmarks to validate cache performance improvements during quantized matmul
 - [ ] **Traits** — tensor trait analysis and optimization hints
 - [x] **System info** — CPU feature detection (*`cpu_has_*` functions in `compute.rs`: sse3, ssse3, avx, avx2, fma, avx512, bmi2, f16c, neon, dotprod)*
 

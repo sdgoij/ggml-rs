@@ -5,16 +5,17 @@
 
 pub mod activation;
 pub mod amx;
-pub mod llamafile;
 pub mod r#async;
 pub mod binary_ops;
 pub mod conv;
 pub mod flash_attn;
+pub mod llamafile;
 pub mod loss;
 pub mod matmul;
 pub mod normalization;
 pub mod optimizer;
 pub mod reduction_ops;
+pub mod repack;
 pub mod rope;
 pub mod simd;
 pub mod tensor_ops;
