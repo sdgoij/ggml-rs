@@ -277,6 +277,35 @@ impl Tensor {
         self.is_contiguous_1()
     }
 
+    /// Whether elements in each channel are contiguous
+    ///
+    /// This checks if the tensor is contiguous when considering channels as the
+    /// outer dimension. For a tensor with shape [ne0, ne1, ne2, ne3], this verifies
+    /// that each "channel" (slice along the first dimension) is contiguous in memory.
+    ///
+    /// This is different from `is_contiguous()` which checks overall contiguity.
+    pub fn is_contiguous_channels(&self) -> bool {
+        if self.n_dims() < 2 {
+            return true;
+        }
+
+        // For quantized types, check channel-wise contiguity
+        if self.type_.is_quantized() {
+            let block_size = self.type_.block_size();
+            let nb0 = self.type_.block_size_bytes();
+            // Check if each channel (along dim 0) is contiguous
+            // The stride between channels should be nb[1]
+            let expected_nb1 = (nb0 / block_size * self.ne[0] as usize) + (nb0 % block_size);
+            self.nb[1] == expected_nb1
+        } else {
+            // For non-quantized types, check if elements within each channel are contiguous
+            let type_size = self.type_.type_size();
+            // The stride between elements within a channel should be type_size
+            // The stride between channels should be nb[1]
+            self.nb[1] == type_size * self.ne[0] as usize
+        }
+    }
+
     /// Get the block size for this tensor type
     pub fn block_size(&self) -> usize {
         self.type_.block_size()
@@ -290,6 +319,45 @@ impl Tensor {
     /// Whether tensors have the same stride
     pub fn are_same_stride(t0: &Tensor, t1: &Tensor) -> bool {
         t0.n_dims() == t1.n_dims() && (0..t0.n_dims()).all(|i| t0.nb[i] == t1.nb[i])
+    }
+
+    /// Unravel an index into multi-dimensional coordinates
+    ///
+    /// Given a flat index and a shape, compute the multi-dimensional coordinates.
+    /// This is the inverse of computing a linear index from coordinates in row-major order.
+    ///
+    /// For a tensor with shape [ne0, ne1, ne2, ne3] in row-major order:
+    /// - index = i0 + i1 * ne0 + i2 * ne0 * ne1 + i3 * ne0 * ne1 * ne2
+    ///
+    /// # Arguments
+    /// * `index` - The flat index to unravel
+    /// * `ne` - The shape array [ne0, ne1, ne2, ne3]
+    /// * `n_dims` - Number of dimensions
+    ///
+    /// # Returns
+    /// An array [i0, i1, i2, i3] representing the multi-dimensional coordinates
+    pub fn unravel_index(index: usize, ne: &[i64; 4], n_dims: usize) -> [usize; 4] {
+        let mut idx = index;
+        let mut result = [0usize; 4];
+
+        // Compute coordinates in row-major order (first dimension changes fastest)
+        if n_dims >= 1 && ne[0] > 0 {
+            result[0] = idx % ne[0] as usize;
+            idx /= ne[0] as usize;
+        }
+        if n_dims >= 2 && ne[1] > 0 {
+            result[1] = idx % ne[1] as usize;
+            idx /= ne[1] as usize;
+        }
+        if n_dims >= 3 && ne[2] > 0 {
+            result[2] = idx % ne[2] as usize;
+            idx /= ne[2] as usize;
+        }
+        if n_dims >= 4 && ne[3] > 0 {
+            result[3] = idx % ne[3] as usize;
+        }
+
+        result
     }
 
     /// Get element at index (for 1D tensors)
@@ -574,5 +642,93 @@ mod tests {
 
         assert!(Tensor::are_same_shape(&t1, &t2));
         assert!(!Tensor::are_same_shape(&t1, &t3));
+    }
+
+    #[test]
+    fn test_is_contiguous_channels() {
+        // Create a contiguous tensor
+        let ne = [10, 5, 0, 0];
+        let t = Tensor::new(Type::F32, &ne);
+
+        // For a simple 2D tensor, check channel contiguity
+        assert!(t.is_contiguous_channels());
+
+        // Test 1D tensor (should always be contiguous)
+        let ne1d = [10, 0, 0, 0];
+        let t1d = Tensor::new(Type::F32, &ne1d);
+        assert!(t1d.is_contiguous_channels());
+    }
+
+    #[test]
+    fn test_unravel_index() {
+        // Test 1D tensor [10]
+        let ne1d = [10, 0, 0, 0];
+        let n_dims1d = 1;
+
+        // Test index 0
+        let coords = Tensor::unravel_index(0, &ne1d, n_dims1d);
+        assert_eq!(coords, [0, 0, 0, 0]);
+
+        // Test index 5
+        let coords = Tensor::unravel_index(5, &ne1d, n_dims1d);
+        assert_eq!(coords, [5, 0, 0, 0]);
+
+        // Test index 9 (last)
+        let coords = Tensor::unravel_index(9, &ne1d, n_dims1d);
+        assert_eq!(coords, [9, 0, 0, 0]);
+
+        // Test 2D tensor [4, 3] - row-major order
+        // Linear index = i0 + i1 * ne0
+        let ne2d = [4, 3, 0, 0];
+        let n_dims2d = 2;
+
+        // Test index 0 = [0, 0]
+        let coords = Tensor::unravel_index(0, &ne2d, n_dims2d);
+        assert_eq!(coords, [0, 0, 0, 0]);
+
+        // Test index 1 = [1, 0]
+        let coords = Tensor::unravel_index(1, &ne2d, n_dims2d);
+        assert_eq!(coords, [1, 0, 0, 0]);
+
+        // Test index 3 = [3, 0] (last element of first row)
+        let coords = Tensor::unravel_index(3, &ne2d, n_dims2d);
+        assert_eq!(coords, [3, 0, 0, 0]);
+
+        // Test index 4 = [0, 1] (first element of second row)
+        let coords = Tensor::unravel_index(4, &ne2d, n_dims2d);
+        assert_eq!(coords, [0, 1, 0, 0]);
+
+        // Test index 11 (last valid index = 4*3 - 1) = [3, 2]
+        let coords = Tensor::unravel_index(11, &ne2d, n_dims2d);
+        assert_eq!(coords, [3, 2, 0, 0]);
+
+        // Test 3D tensor [4, 3, 2] - row-major order
+        // Linear index = i0 + i1 * ne0 + i2 * ne0 * ne1
+        let ne = [4, 3, 2, 0];
+        let n_dims = 3;
+
+        // Test index 0 = [0, 0, 0]
+        let coords = Tensor::unravel_index(0, &ne, n_dims);
+        assert_eq!(coords, [0, 0, 0, 0]);
+
+        // Test index 1 = [1, 0, 0]
+        let coords = Tensor::unravel_index(1, &ne, n_dims);
+        assert_eq!(coords, [1, 0, 0, 0]);
+
+        // Test index 3 = [3, 0, 0]
+        let coords = Tensor::unravel_index(3, &ne, n_dims);
+        assert_eq!(coords, [3, 0, 0, 0]);
+
+        // Test index 4 = [0, 1, 0]
+        let coords = Tensor::unravel_index(4, &ne, n_dims);
+        assert_eq!(coords, [0, 1, 0, 0]);
+
+        // Test index 12 = [0, 0, 1] (first element of second "page")
+        let coords = Tensor::unravel_index(12, &ne, n_dims);
+        assert_eq!(coords, [0, 0, 1, 0]);
+
+        // Test last index (23 = 4*3*2 - 1) = [3, 2, 1]
+        let coords = Tensor::unravel_index(23, &ne, n_dims);
+        assert_eq!(coords, [3, 2, 1, 0]);
     }
 }

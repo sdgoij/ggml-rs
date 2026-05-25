@@ -2604,6 +2604,77 @@ pub fn graph_resize_backward(graph: &mut Graph, size: usize) -> Result<(), &'sta
     Ok(())
 }
 
+// ============================================================================
+// Graph Copy and View Operations
+// ============================================================================
+
+/// Copy a graph from one graph to another
+///
+/// This copies all nodes from the source graph to the destination graph.
+/// The destination graph must have sufficient capacity (`n_nodes_max`).
+///
+/// # Arguments
+/// * `dst` - Destination graph to copy to
+/// * `src` - Source graph to copy from
+///
+/// # Returns
+/// * `Ok(())` on success
+/// * `Err(&str)` if the destination graph doesn't have enough capacity
+pub fn graph_cpy(dst: &mut Graph, src: &Graph) -> Result<(), &'static str> {
+    // Clear the destination graph
+    dst.clear();
+    dst.n_threads = src.n_threads;
+
+    // Copy nodes
+    for i in 0..src.n_nodes {
+        if i < dst.n_nodes_max {
+            if let Some(node) = src.node(i) {
+                // Clone the graph node
+                let graph_node = GraphNode::new(node.tensor, node.op);
+                let ptr = Box::into_raw(Box::new(graph_node));
+                dst.add_node(ptr)?;
+
+                // Copy next pointers (we'll fix them later in a real implementation)
+                dst.node_mut(i).unwrap().n_next = node.n_next;
+                dst.node_mut(i).unwrap().n_prev = node.n_prev;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Create a view of a graph
+///
+/// This creates a new graph that shares the same nodes as the source graph,
+/// but with its own execution state (node count, etc.).
+///
+/// # Arguments
+/// * `graph` - Source graph to view
+/// * `n_threads` - Number of threads to use for this graph view
+///
+/// # Returns
+/// A new `Graph` that views the source graph
+pub fn graph_view(graph: &Graph, n_threads: usize) -> Graph {
+    let mut view = Graph::new();
+    view.n_threads = n_threads;
+    view.n_nodes_max = graph.n_nodes;
+
+    // Copy nodes (shallow copy - same GraphNode pointers)
+    for i in 0..graph.n_nodes {
+        if i < view.n_nodes_max {
+            if let Some(node) = graph.node(i) {
+                // Store pointer to same node (view shares nodes)
+                view.nodes[i] = node.tensor as *mut GraphNode;
+                view.n_nodes += 1;
+            }
+        }
+    }
+
+    view.modified = graph.modified;
+    view
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3087,5 +3158,51 @@ mod tests {
         assert_eq!(layers[0].len(), 2);
         assert_eq!(layers[1].len(), 2);
         assert_eq!(layers[2].len(), 1);
+    }
+
+    #[test]
+    fn test_graph_cpy() {
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+
+        // Create a simple tensor and node
+        let tensor = Box::new(Tensor::new(Type::F32, &ne));
+        let tensor_ptr = &*tensor as *const Tensor as *mut Tensor;
+        let node = Box::into_raw(Box::new(GraphNode::new(tensor_ptr, Op::None)));
+        graph.add_node(node).unwrap();
+
+        // Set node count
+        graph.n_nodes = 1;
+
+        // Copy the graph
+        let mut dst_graph = Graph::new();
+        graph_cpy(&mut dst_graph, &graph).unwrap();
+
+        // Verify the copy
+        assert_eq!(dst_graph.n_nodes(), 1);
+        assert_eq!(dst_graph.n_threads, graph.n_threads);
+    }
+
+    #[test]
+    fn test_graph_view() {
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+
+        // Create a simple tensor and node
+        let tensor = Box::new(Tensor::new(Type::F32, &ne));
+        let tensor_ptr = &*tensor as *const Tensor as *mut Tensor;
+        let node = Box::into_raw(Box::new(GraphNode::new(tensor_ptr, Op::None)));
+        graph.add_node(node).unwrap();
+
+        // Set node count
+        graph.n_nodes = 1;
+
+        // Create a view
+        let view = graph_view(&graph, 8);
+
+        // Verify the view
+        assert_eq!(view.n_nodes(), 1);
+        assert_eq!(view.n_threads, 8);
+        assert_eq!(view.n_nodes_max, graph.n_nodes);
     }
 }

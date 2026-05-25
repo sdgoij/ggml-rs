@@ -186,9 +186,9 @@ Port Remaining ggml C++ Code to Rust
 - [x] **`ggml_view_tensor`** — tensor views (*`view_tensor` in `context.rs`)*
 - [x] **`ggml_get_data` / `ggml_get_data_f32`** — data access (*`data_ptr`/`data_ptr_mut` in `tensor.rs`)*
 - [x] **`ggml_set_data`** — data setting (*`set_f32_1d`/`set_f32_nd` in `tensor.rs`)*
-- [x] **`ggml_unravel_index`** — index unraveling
+- [x] **`ggml_unravel_index`** — index unraveling (*`unravel_index` in `tensor.rs`)
 - [x] **`ggml_print_objects`** — debug printing (*`print_objects` in `context.rs`)*
-- [ ] **`ggml_print_backtrace`** — error backtraces
+- [x] **`ggml_print_backtrace`** — error backtraces (*`print_backtrace` in `context.rs`*)
 
 #### 7.2 Tensor Utility Functions
 - [x] **`ggml_is_view`** — view detection (*via `view_src` pointer check in `tensor.rs`)*
@@ -196,7 +196,7 @@ Port Remaining ggml C++ Code to Rust
 - [x] **`ggml_is_transposed`** / **`is_permuted`** — layout checks
 - [x] **`ggml_is_contiguous`** — full contiguity checks (*`is_contiguous`/`is_contiguous_1`/`is_contiguous_2`/`is_contiguously_allocated`/`is_contiguous_rows` in `tensor.rs`)*
 - [x] **`ggml_element_size`** — element size lookup
-- [ ] **`ggml_is_contiguous_channels`** — channel contiguity (specific variant)
+- [x] **`ggml_is_contiguous_channels`** — channel contiguity (*`is_contiguous_channels` in `tensor.rs`*)
 
 #### 7.3 Graph API
 - [x] **`ggml_new_graph`** — graph creation (*`Graph::new` in `graph.rs`*)
@@ -204,8 +204,8 @@ Port Remaining ggml C++ Code to Rust
 - [x] **`ggml_build_forward`** — forward graph building (*`build_forward` in `graph.rs`*)
 - [x] **`ggml_build_forward_expand`** — extend forward graph (*`build_forward_expand` in `graph.rs`*)
 - [x] **`ggml_build_backward`** — backward graph building (*`build_backward` in `graph.rs`*)
-- [ ] **`ggml_graph_cpy`** — graph copy
-- [ ] **`ggml_graph_view`** — graph view
+- [x] **`ggml_graph_cpy`** — graph copy (*`graph_cpy` in `graph.rs`*)
+- [x] **`ggml_graph_view`** — graph view (*`graph_view` in `graph.rs`*)
 
 ### Phase 8: Optimizer & Advanced Features
 

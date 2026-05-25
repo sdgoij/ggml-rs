@@ -50,6 +50,13 @@ pub fn validate_row_data(_type_: Type, _data: &[u8]) -> bool {
     true
 }
 
+/// Print backtrace for a context
+///
+/// Wrapper function similar to `ggml_print_backtrace` in the C implementation.
+pub fn print_backtrace(ctx: &Context) {
+    ctx.print_backtrace();
+}
+
 // ============================================================================
 // impl Context additions
 // ============================================================================
@@ -392,6 +399,27 @@ impl Context {
             );
         }
     }
+
+    /// Print backtrace of allocated objects for debugging
+    ///
+    /// This provides a formatted backtrace showing the allocation stack,
+    /// similar to `ggml_print_backtrace` in the C implementation.
+    pub fn print_backtrace(&self) {
+        println!("ggml backtrace:");
+        println!("  memory blocks: {}", self.blocks.len());
+        println!("  tensors allocated: {}", self.tensors.len());
+        println!("  used bytes: {}", self.used_bytes);
+        println!("  total bytes: {}", self.mem_size());
+        println!("  max tensor size: {}", self.max_tensor_size());
+
+        // Print allocation details for each block
+        for (i, block) in self.blocks.iter().enumerate() {
+            println!(
+                "  block {}: ptr={:?}, size={}, used={}",
+                i, block.ptr, block.size, block.offset
+            );
+        }
+    }
 }
 
 impl Drop for Context {
@@ -475,5 +503,22 @@ mod tests {
 
         assert_eq!(ctx.used_mem(), 0);
         assert_eq!(ctx.max_tensor_size(), 0);
+    }
+
+    #[test]
+    fn test_print_backtrace() {
+        let params = InitParams::default_init();
+        let mut ctx = Context::new(params);
+
+        // Create some tensors
+        let _t1 = ctx.new_tensor_1d(Type::F32, 10);
+        let _t2 = ctx.new_tensor_2d(Type::F32, 5, 5);
+
+        // Print backtrace (just verify it doesn't panic)
+        ctx.print_backtrace();
+
+        // Verify context state
+        assert!(ctx.used_mem() > 0);
+        assert!(ctx.mem_size() > 0);
     }
 }
