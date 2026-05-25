@@ -12,10 +12,10 @@
 //! ### Supported repack types:
 //!
 //! - `Q4_0`: Repacked to 4x4, 4x8, 8x8, 16x1 block layouts
-//! - `Q4_K`: Repacked to 8x4, 8x8, 16x1 block layouts
+//! - `Q4_K`: Repacked to 4x8 (8x4), 8x8, 16x1 block layouts
 //! - `Q2_K`: Repacked to 8x8, 16x1 block layouts
-//! - `Q5_K`: Repacked to 8x4, 8x8 block layouts
-//! - `Q6_K`: Repacked to 8x4, 8x8 block layouts
+//! - `Q5_K`: Repacked to 4x8 (8x4), 8x8, 16x1 block layouts
+//! - `Q6_K`: Repacked to 4x8 (8x4), 8x8 block layouts
 //! - `Q8_0`: Repacked to 4x4, 4x8, 16x1 block layouts
 //! - `IQ4_NL`: Repacked to 4x4, 8x8, 16x1 block layouts
 //! - `MXFP4`: Repacked to 4x4, 8x8 block layouts

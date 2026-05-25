@@ -108,6 +108,15 @@ impl BlockQ8_0x4b {
     pub const N: usize = 4;
 }
 
+impl Default for BlockQ8_0x4b {
+    fn default() -> Self {
+        Self {
+            d: [0; 4],
+            qs: [0; 128],
+        }
+    }
+}
+
 /// 16x1 repacked Q8_0 block for GEMV operations
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -138,8 +147,8 @@ pub struct BlockQ4_Kx8 {
     pub d: [u16; 8],
     /// Super-block scales for quantized mins (8 x f16)
     pub dmin: [u16; 8],
-    /// Scales and mins, quantized with 6 bits (6 bytes per block × 8)
-    pub scales: [u8; 48],
+    /// Scales and mins, quantized with 6 bits (48 primary + 48 secondary = 96 bytes)
+    pub scales: [u8; 96],
     /// 4-bit quantized values (QK_K = 256 per block × 8 blocks = 2048 nibbles → 1024 bytes)
     pub qs: [u8; 1024],
 }
@@ -169,6 +178,28 @@ pub struct BlockQ4_Kx4 {
 unsafe impl Pod for BlockQ4_Kx4 {}
 unsafe impl Zeroable for BlockQ4_Kx4 {}
 
+impl Default for BlockQ4_Kx4 {
+    fn default() -> Self {
+        Self {
+            d: [0; 4],
+            dmin: [0; 4],
+            scales: [0; 24],
+            qs: [0; 512],
+        }
+    }
+}
+
+impl Default for BlockQ4_Kx8 {
+    fn default() -> Self {
+        Self {
+            d: [0; 8],
+            dmin: [0; 8],
+            scales: [0; 96],
+            qs: [0; 1024],
+        }
+    }
+}
+
 impl BlockQ4_Kx4 {
     pub const SIZE: usize = core::mem::size_of::<Self>();
     pub const N: usize = 4;
@@ -182,8 +213,8 @@ pub struct BlockQ4_Kx16 {
     pub d: [u16; 16],
     /// Super-block scales for quantized mins (16 x f16)
     pub dmin: [u16; 16],
-    /// Scales and mins, quantized with 6 bits (6 bytes per block × 16)
-    pub scales: [u8; 96],
+    /// Scales and mins, quantized with 6 bits (192 bytes for 16 blocks)
+    pub scales: [u8; 192],
     /// 4-bit quantized values
     pub qs: [u8; 2048],
 }
@@ -194,6 +225,17 @@ unsafe impl Zeroable for BlockQ4_Kx16 {}
 impl BlockQ4_Kx16 {
     pub const SIZE: usize = core::mem::size_of::<Self>();
     pub const N: usize = 16;
+}
+
+impl Default for BlockQ4_Kx16 {
+    fn default() -> Self {
+        Self {
+            d: [0; 16],
+            dmin: [0; 16],
+            scales: [0; 192],
+            qs: [0; 2048],
+        }
+    }
 }
 
 // ============================================================================
@@ -222,6 +264,17 @@ impl BlockQ2_Kx8 {
     pub const N: usize = 8;
 }
 
+impl Default for BlockQ2_Kx8 {
+    fn default() -> Self {
+        Self {
+            d: [0; 8],
+            dmin: [0; 8],
+            scales: [0; 128],
+            qs: [0; 512],
+        }
+    }
+}
+
 /// 16x1 repacked Q2_K block for GEMV operations
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -244,6 +297,17 @@ impl BlockQ2_Kx16 {
     pub const N: usize = 16;
 }
 
+impl Default for BlockQ2_Kx16 {
+    fn default() -> Self {
+        Self {
+            d: [0; 16],
+            dmin: [0; 16],
+            scales: [0; 256],
+            qs: [0; 1024],
+        }
+    }
+}
+
 // ============================================================================
 // Q5_K repacked blocks
 // ============================================================================
@@ -256,8 +320,8 @@ pub struct BlockQ5_Kx8 {
     pub d: [u16; 8],
     /// Super-block scales for quantized mins (8 x f16)
     pub dmin: [u16; 8],
-    /// Scales and mins, quantized with 6 bits (6 bytes per block × 8)
-    pub scales: [u8; 48],
+    /// Scales and mins, quantized with 6 bits (12 bytes per block × 8)
+    pub scales: [u8; 96],
     /// High bits of 5-bit quantized values
     pub qh: [u8; 256],
     /// Low bits of 5-bit quantized values
@@ -266,6 +330,18 @@ pub struct BlockQ5_Kx8 {
 
 unsafe impl Pod for BlockQ5_Kx8 {}
 unsafe impl Zeroable for BlockQ5_Kx8 {}
+
+impl Default for BlockQ5_Kx8 {
+    fn default() -> Self {
+        Self {
+            d: [0; 8],
+            dmin: [0; 8],
+            scales: [0; 96],
+            qh: [0; 256],
+            qs: [0; 1024],
+        }
+    }
+}
 
 impl BlockQ5_Kx8 {
     pub const SIZE: usize = core::mem::size_of::<Self>();
@@ -291,9 +367,61 @@ pub struct BlockQ5_Kx4 {
 unsafe impl Pod for BlockQ5_Kx4 {}
 unsafe impl Zeroable for BlockQ5_Kx4 {}
 
+impl Default for BlockQ5_Kx4 {
+    fn default() -> Self {
+        Self {
+            d: [0; 4],
+            dmin: [0; 4],
+            scales: [0; 24],
+            qh: [0; 128],
+            qs: [0; 512],
+        }
+    }
+}
+
 impl BlockQ5_Kx4 {
     pub const SIZE: usize = core::mem::size_of::<Self>();
     pub const N: usize = 4;
+}
+
+// ============================================================================
+// Q5_K repacked blocks (continued)
+// ============================================================================
+
+/// 16x1 repacked Q5_K block for GEMV operations
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct BlockQ5_Kx16 {
+    /// Super-block scales for quantized scales (16 x f16)
+    pub d: [u16; 16],
+    /// Super-block scales for quantized mins (16 x f16)
+    pub dmin: [u16; 16],
+    /// Scales and mins, quantized with 6 bits (12 bytes per block × 16)
+    pub scales: [u8; 192],
+    /// High bits of 5-bit quantized values
+    pub qh: [u8; 512],
+    /// Low bits of 5-bit quantized values
+    pub qs: [u8; 2048],
+}
+
+unsafe impl Pod for BlockQ5_Kx16 {}
+unsafe impl Zeroable for BlockQ5_Kx16 {}
+
+impl Default for BlockQ5_Kx16 {
+    fn default() -> Self {
+        Self {
+            d: [0; 16],
+            dmin: [0; 16],
+            scales: [0; 192],
+            qh: [0; 512],
+            qs: [0; 2048],
+        }
+    }
+}
+
+impl BlockQ5_Kx16 {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+    pub const N: usize = 16;
 }
 
 // ============================================================================
@@ -324,6 +452,17 @@ pub struct BlockQ6_Kx8 {
 unsafe impl Pod for BlockQ6_Kx8 {}
 unsafe impl Zeroable for BlockQ6_Kx8 {}
 
+impl Default for BlockQ6_Kx8 {
+    fn default() -> Self {
+        Self {
+            d: [0; 8],
+            scales: [0; 128],
+            ql: [0; 1024],
+            qh: [0; 512],
+        }
+    }
+}
+
 impl BlockQ6_Kx8 {
     pub const SIZE: usize = core::mem::size_of::<Self>();
     pub const N: usize = 8;
@@ -345,6 +484,17 @@ pub struct BlockQ6_Kx4 {
 
 unsafe impl Pod for BlockQ6_Kx4 {}
 unsafe impl Zeroable for BlockQ6_Kx4 {}
+
+impl Default for BlockQ6_Kx4 {
+    fn default() -> Self {
+        Self {
+            d: [0; 4],
+            scales: [0; 64],
+            ql: [0; 512],
+            qh: [0; 256],
+        }
+    }
+}
 
 impl BlockQ6_Kx4 {
     pub const SIZE: usize = core::mem::size_of::<Self>();
@@ -373,6 +523,15 @@ impl BlockIQ4NLx4 {
     pub const N: usize = 4;
 }
 
+impl Default for BlockIQ4NLx4 {
+    fn default() -> Self {
+        Self {
+            d: [Default::default(); 4],
+            qs: [0; 128],
+        }
+    }
+}
+
 /// 8x8 repacked IQ4_NL block
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -389,6 +548,15 @@ unsafe impl Zeroable for BlockIQ4NLx8 {}
 impl BlockIQ4NLx8 {
     pub const SIZE: usize = core::mem::size_of::<Self>();
     pub const N: usize = 8;
+}
+
+impl Default for BlockIQ4NLx8 {
+    fn default() -> Self {
+        Self {
+            d: [Default::default(); 8],
+            qs: [0; 256],
+        }
+    }
 }
 
 /// 16x1 repacked IQ4_NL block for GEMV operations
@@ -409,9 +577,18 @@ impl BlockIQ4NLx16 {
     pub const N: usize = 16;
 }
 
+impl Default for BlockIQ4NLx16 {
+    fn default() -> Self {
+        Self {
+            d: [Default::default(); 16],
+            qs: [0; 512],
+        }
+    }
+}
+
 // ============================================================================
 // MXFP4 repacked blocks
-// ============================================================================
+// ===========================================================================
 
 /// 4x4 repacked MXFP4 block
 #[repr(C)]
@@ -433,6 +610,16 @@ impl BlockMXFP4x4 {
     pub const N: usize = 4;
 }
 
+impl Default for BlockMXFP4x4 {
+    fn default() -> Self {
+        Self {
+            d: [Default::default(); 4],
+            e: [Default::default(); 4],
+            qs: [0; 128],
+        }
+    }
+}
+
 /// 8x8 repacked MXFP4 block
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -451,4 +638,14 @@ unsafe impl Zeroable for BlockMXFP4x8 {}
 impl BlockMXFP4x8 {
     pub const SIZE: usize = core::mem::size_of::<Self>();
     pub const N: usize = 8;
+}
+
+impl Default for BlockMXFP4x8 {
+    fn default() -> Self {
+        Self {
+            d: [Default::default(); 8],
+            e: [Default::default(); 8],
+            qs: [0; 256],
+        }
+    }
 }

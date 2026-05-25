@@ -327,7 +327,13 @@ pub fn execute_opt_step_sgd(
 ///
 /// Dispatches to the appropriate matmul function based on tensor types.
 /// Handles F32, F16, BF16, and quantized (Q4_0) data types.
+///
+/// For K-family quantized types (Q2_K, Q4_K, Q5_K, Q6_K), this function
+/// automatically uses repacked buffers when the tensor dimensions are suitable,
+/// providing better cache utilization during GEMM operations.
 pub fn execute_mul_mat(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &crate::Tensor) {
+    // Enable repacking for K-family types when dimensions are favorable
+    const USE_REPACKED: bool = true;
     use crate::backend::cpu::matmul;
     use crate::types::Type;
 
@@ -533,8 +539,22 @@ pub fn execute_mul_mat(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &cra
 
             let a_ne = [src0.ne[0], src0.ne[1], src0.ne[2], src0.ne[3]];
             let b_ne = [src1.ne[0], src1.ne[1], src1.ne[2], src1.ne[3]];
+            let a_nb = [src0.nb[0], src0.nb[1], src0.nb[2], src0.nb[3]];
 
-            matmul::matmul_q2_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            // Use repack-aware dispatch for better cache performance
+            if let Err(e) = matmul::matmul_q2_k_with_repack(
+                src0_data,
+                &a_ne,
+                &a_nb,
+                src1_data,
+                &b_ne,
+                dst_data,
+                USE_REPACKED,
+            ) {
+                eprintln!("execute_mul_mat: Q2_K repack error: {:?}", e);
+                // Fall back to native path
+                matmul::matmul_q2_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            }
         }
         Type::Q3_K => {
             let src0_data =
@@ -548,8 +568,21 @@ pub fn execute_mul_mat(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &cra
 
             let a_ne = [src0.ne[0], src0.ne[1], src0.ne[2], src0.ne[3]];
             let b_ne = [src1.ne[0], src1.ne[1], src1.ne[2], src1.ne[3]];
+            let a_nb = [src0.nb[0], src0.nb[1], src0.nb[2], src0.nb[3]];
 
-            matmul::matmul_q2_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            // Q3_K uses same repack infrastructure as Q2_K/Q4_K
+            if let Err(e) = matmul::matmul_q2_k_with_repack(
+                src0_data,
+                &a_ne,
+                &a_nb,
+                src1_data,
+                &b_ne,
+                dst_data,
+                USE_REPACKED,
+            ) {
+                eprintln!("execute_mul_mat: Q3_K repack error: {:?}", e);
+                matmul::matmul_q2_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            }
         }
         Type::Q4_K => {
             let src0_data =
@@ -563,8 +596,22 @@ pub fn execute_mul_mat(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &cra
 
             let a_ne = [src0.ne[0], src0.ne[1], src0.ne[2], src0.ne[3]];
             let b_ne = [src1.ne[0], src1.ne[1], src1.ne[2], src1.ne[3]];
+            let a_nb = [src0.nb[0], src0.nb[1], src0.nb[2], src0.nb[3]];
 
-            matmul::matmul_q4_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            // Use repack-aware dispatch for better cache performance
+            if let Err(e) = matmul::matmul_q4_k_with_repack(
+                src0_data,
+                &a_ne,
+                &a_nb,
+                src1_data,
+                &b_ne,
+                dst_data,
+                USE_REPACKED,
+            ) {
+                eprintln!("execute_mul_mat: Q4_K repack error: {:?}", e);
+                // Fall back to native path
+                matmul::matmul_q4_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            }
         }
         Type::Q5_K => {
             let src0_data =
@@ -578,8 +625,22 @@ pub fn execute_mul_mat(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &cra
 
             let a_ne = [src0.ne[0], src0.ne[1], src0.ne[2], src0.ne[3]];
             let b_ne = [src1.ne[0], src1.ne[1], src1.ne[2], src1.ne[3]];
+            let a_nb = [src0.nb[0], src0.nb[1], src0.nb[2], src0.nb[3]];
 
-            matmul::matmul_q4_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            // Use repack-aware dispatch for Q5_K with 8x4 repack format
+            if let Err(e) = matmul::matmul_q5_k_with_repack(
+                src0_data,
+                &a_ne,
+                &a_nb,
+                src1_data,
+                &b_ne,
+                dst_data,
+                USE_REPACKED,
+            ) {
+                eprintln!("execute_mul_mat: Q5_K repack error: {:?}", e);
+                // Fall back to native path
+                matmul::matmul_q4_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            }
         }
         Type::Q6_K => {
             let src0_data =
@@ -593,8 +654,22 @@ pub fn execute_mul_mat(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &cra
 
             let a_ne = [src0.ne[0], src0.ne[1], src0.ne[2], src0.ne[3]];
             let b_ne = [src1.ne[0], src1.ne[1], src1.ne[2], src1.ne[3]];
+            let a_nb = [src0.nb[0], src0.nb[1], src0.nb[2], src0.nb[3]];
 
-            matmul::matmul_q6_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            // Use repack-aware dispatch for Q6_K with 8x4 repack format
+            if let Err(e) = matmul::matmul_q6_k_with_repack(
+                src0_data,
+                &a_ne,
+                &a_nb,
+                src1_data,
+                &b_ne,
+                dst_data,
+                USE_REPACKED,
+            ) {
+                eprintln!("execute_mul_mat: Q6_K repack error: {:?}", e);
+                // Fall back to native path
+                matmul::matmul_q6_k_f32(src0_data, &a_ne, src1_data, &b_ne, dst_data, 256);
+            }
         }
         Type::Q8_K => {
             let src0_data =

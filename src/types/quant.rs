@@ -1474,6 +1474,16 @@ impl BlockIQ4NL {
     pub const N: usize = 32;
 }
 
+impl Default for BlockIQ4NL {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            padding: 0,
+            qs: [0; 32],
+        }
+    }
+}
+
 /// IQ4_XS quantization block (256 values)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -1619,6 +1629,16 @@ unsafe impl Zeroable for BlockMXFP4 {}
 impl BlockMXFP4 {
     pub const SIZE: usize = 2 + 2 + 32; // = 36
     pub const N: usize = 256;
+}
+
+impl Default for BlockMXFP4 {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            e: 0,
+            qs: [0; 32],
+        }
+    }
 }
 
 /// NVFP4 quantization block (4 blocks, E4M3 scale)

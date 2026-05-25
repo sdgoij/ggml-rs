@@ -300,7 +300,7 @@ pub fn repack_q4_k_to_q4_kx8(
         for i in 0..N {
             let block_idx = row * N + i;
             if block_idx < total_blocks {
-                let ptr = unsafe { src.as_ptr().add(block_idx * nb[1]) };
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
                 tmp[i] = unsafe { ptr.cast::<BlockQ4_K>().read() };
             }
         }
@@ -383,6 +383,77 @@ pub fn repack_q4_k_to_q4_kx8_8(
     repack_q4_k_to_q4_kx8(src, ne, nb, dst)
 }
 
+/// Repack Q4_K tensor to 4x8 interleaved format
+///
+/// Layout: 4 source Q4_K blocks interleaved across 8 columns.
+/// This is the 4x8 variant for Q4_K quantization.
+pub fn repack_q4_k_to_q4_kx4(
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+    dst: &mut [BlockQ4_Kx4],
+) -> usize {
+    const N: usize = 4;
+    let nrow = ((ne[0] as usize + BlockQ4_K::N - 1) / BlockQ4_K::N + N - 1) / N;
+    let mut processed = 0usize;
+    let total_blocks = (ne[0] as usize + BlockQ4_K::N - 1) / BlockQ4_K::N;
+
+    for row in 0..nrow {
+        let dst_block = &mut dst[row];
+
+        // Gather N blocks from consecutive rows
+        let mut tmp: [BlockQ4_K; N] = unsafe { core::mem::zeroed() };
+        for i in 0..N {
+            let block_idx = row * N + i;
+            if block_idx < total_blocks {
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
+                tmp[i] = unsafe { ptr.cast::<BlockQ4_K>().read() };
+            }
+        }
+
+        // Copy d[] and dmin[]
+        for i in 0..N {
+            dst_block.d[i] = tmp[i].d;
+            dst_block.dmin[i] = tmp[i].dmin;
+        }
+
+        // Unpack and rearrange 6-bit scales (4 source blocks × 6 bytes → 24 bytes)
+        // For N=4, pack 4 scales into 6 bytes per output index
+        for i in 0..4 {
+            let mut s = [0u8; 4];
+            let mut m = [0u8; 4];
+            for j in 0..4 {
+                s[j] = tmp[j].scales[i] & 63;
+                m[j] = tmp[j].scales[i + 4] & 63;
+            }
+            // Pack into 6 bytes: 4 primary scales + 4 mins with high bits
+            dst_block.scales[i * 6] = (s[0] & 63) + ((s[2] & 48) << 2);
+            dst_block.scales[i * 6 + 1] = (s[1] & 63) + ((s[3] & 48) << 2);
+            dst_block.scales[i * 6 + 2] = (m[0] & 63) + ((m[2] & 48) << 2);
+            dst_block.scales[i * 6 + 3] = (m[1] & 63) + ((m[3] & 48) << 2);
+            dst_block.scales[i * 6 + 4] = (s[2] & 15) + ((m[2] & 15) << 4);
+            dst_block.scales[i * 6 + 5] = (s[3] & 15) + ((m[3] & 15) << 4);
+        }
+
+        // Interleave qs data in chunks of 8 bytes
+        let qs_per_block = 32;
+        let total = qs_per_block * N / 8;
+        for i in 0..total {
+            let src_id = i % N;
+            let src_offset = (i / N) * 8;
+            let dst_offset = i * 8;
+            let src_ptr = tmp[src_id].qs.as_ptr();
+            for b in 0..8 {
+                dst_block.qs[dst_offset + b] = unsafe { *src_ptr.add(src_offset + b) };
+            }
+        }
+
+        processed += 1;
+    }
+
+    processed
+}
+
 /// Repack Q4_K tensor to 16x1 format for GEMV operations
 ///
 /// Layout: 16 source blocks stacked vertically (GEMV path).
@@ -404,7 +475,7 @@ pub fn repack_q4_k_to_q4_kx16(
         for i in 0..N {
             let block_idx = row * N + i;
             if block_idx < total_blocks {
-                let ptr = unsafe { src.as_ptr().add(block_idx * nb[1]) };
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
                 tmp[i] = unsafe { ptr.cast::<BlockQ4_K>().read() };
             }
         }
@@ -492,7 +563,7 @@ pub fn repack_q2_k_to_q2_kx8(
         for i in 0..N {
             let block_idx = row * N + i;
             if block_idx < total_blocks {
-                let ptr = unsafe { src.as_ptr().add(block_idx * nb[1]) };
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
                 tmp[i] = unsafe { ptr.cast::<BlockQ2_K>().read() };
             }
         }
@@ -503,12 +574,19 @@ pub fn repack_q2_k_to_q2_kx8(
             dst_block.dmin[i] = tmp[i].dmin;
         }
 
-        // Unpack scales: each Q2_K has 16 sub-block scales across 16 bytes
+        // Unpack scales: each Q2_K has 16 sub-block scales
+        // s[12] holds scales 0-11, scales[4] holds scales 12-15
         // Output has 128 bytes: interleave 8 blocks × 16 scales
         for i in 0..128 {
-            let src1 = (i % 16) / 2;
-            let src2 = ((i / 16) * 2) + (i % 2);
-            dst_block.scales[i] = tmp[src1].scales[src2];
+            let src1 = (i % 16) / 2; // Which source block (0-7)
+            let scale_idx = (i / 16) * 2 + (i % 2); // Which scale (0-15)
+            if scale_idx < 12 {
+                // Scale is in the 's' array
+                dst_block.scales[i] = tmp[src1].s[scale_idx];
+            } else {
+                // Scale is in the 'scales' array (offset by 12)
+                dst_block.scales[i] = tmp[src1].scales[scale_idx - 12];
+            }
         }
 
         // Interleave qs data in chunks of 8 bytes
@@ -549,7 +627,7 @@ pub fn repack_q2_k_to_q2_kx16(
         for i in 0..N {
             let block_idx = row * N + i;
             if block_idx < total_blocks {
-                let ptr = unsafe { src.as_ptr().add(block_idx * nb[1]) };
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
                 tmp[i] = unsafe { ptr.cast::<BlockQ2_K>().read() };
             }
         }
@@ -570,6 +648,8 @@ pub fn repack_q2_k_to_q2_kx16(
         }
 
         // Repack scales into sequential-parallel layout
+        // BlockQ2_K stores 16 sub-block scales split between s[12] (0-11)
+        // and scales[4] (12-15). We need to un-pack them to flat indices 0-15.
         let even_low_sbs: [usize; 4] = [0, 2, 4, 6];
         let odd_low_sbs: [usize; 4] = [1, 3, 5, 7];
         let even_high_sbs: [usize; 4] = [8, 10, 12, 14];
@@ -578,25 +658,42 @@ pub fn repack_q2_k_to_q2_kx16(
 
         for &sb in &even_low_sbs {
             for col in 0..N {
-                dst_block.scales[out_idx] = tmp[col].scales[sb];
+                // sb is 0-14. For sb < 12 use s array, for sb >= 12 use scales array
+                if sb < 12 {
+                    dst_block.scales[out_idx] = tmp[col].s[sb];
+                } else {
+                    dst_block.scales[out_idx] = tmp[col].scales[sb - 12];
+                }
                 out_idx += 1;
             }
         }
         for &sb in &odd_low_sbs {
             for col in 0..N {
-                dst_block.scales[out_idx] = tmp[col].scales[sb];
+                if sb < 12 {
+                    dst_block.scales[out_idx] = tmp[col].s[sb];
+                } else {
+                    dst_block.scales[out_idx] = tmp[col].scales[sb - 12];
+                }
                 out_idx += 1;
             }
         }
         for &sb in &even_high_sbs {
             for col in 0..N {
-                dst_block.scales[out_idx] = tmp[col].scales[sb];
+                if sb < 12 {
+                    dst_block.scales[out_idx] = tmp[col].s[sb];
+                } else {
+                    dst_block.scales[out_idx] = tmp[col].scales[sb - 12];
+                }
                 out_idx += 1;
             }
         }
         for &sb in &odd_high_sbs {
             for col in 0..N {
-                dst_block.scales[out_idx] = tmp[col].scales[sb];
+                if sb < 12 {
+                    dst_block.scales[out_idx] = tmp[col].s[sb];
+                } else {
+                    dst_block.scales[out_idx] = tmp[col].scales[sb - 12];
+                }
                 out_idx += 1;
             }
         }
@@ -632,7 +729,7 @@ pub fn repack_q5_k_to_q5_kx8(
         for i in 0..N {
             let block_idx = row * N + i;
             if block_idx < total_blocks {
-                let ptr = unsafe { src.as_ptr().add(block_idx * nb[1]) };
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
                 tmp[i] = unsafe { ptr.cast::<BlockQ5_K>().read() };
             }
         }
@@ -724,6 +821,180 @@ pub fn repack_q5_k_to_q5_kx8_8(
     repack_q5_k_to_q5_kx8(src, ne, nb, dst)
 }
 
+/// Repack Q5_K tensor to 4x8 interleaved format
+///
+/// Layout: 4 source Q5_K blocks interleaved across 8 columns.
+pub fn repack_q5_k_to_q5_kx4(
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+    dst: &mut [BlockQ5_Kx4],
+) -> usize {
+    const N: usize = 4;
+    let nrow = ((ne[0] as usize + BlockQ5_K::N - 1) / BlockQ5_K::N + N - 1) / N;
+    let mut processed = 0usize;
+    let total_blocks = (ne[0] as usize + BlockQ5_K::N - 1) / BlockQ5_K::N;
+
+    for row in 0..nrow {
+        let dst_block = &mut dst[row];
+
+        // Gather N blocks from consecutive rows
+        let mut tmp: [BlockQ5_K; N] = unsafe { core::mem::zeroed() };
+        for i in 0..N {
+            let block_idx = row * N + i;
+            if block_idx < total_blocks {
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
+                tmp[i] = unsafe { ptr.cast::<BlockQ5_K>().read() };
+            }
+        }
+
+        // Copy d[] and dmin[]
+        for i in 0..N {
+            dst_block.d[i] = tmp[i].d;
+            dst_block.dmin[i] = tmp[i].dmin;
+        }
+
+        // Unpack and rearrange 6-bit scales (4 source blocks × 6 bytes → 24 bytes)
+        // For N=4, pack 4 scales into 6 bytes per output index
+        for i in 0..4 {
+            let mut s = [0u8; 4];
+            let mut m = [0u8; 4];
+            for j in 0..4 {
+                s[j] = tmp[j].scales[i] & 63;
+                m[j] = tmp[j].scales[i + 4] & 63;
+            }
+            // Pack into 6 bytes: 4 primary scales + 4 mins with high bits
+            dst_block.scales[i * 6] = (s[0] & 63) + ((s[2] & 48) << 2);
+            dst_block.scales[i * 6 + 1] = (s[1] & 63) + ((s[3] & 48) << 2);
+            dst_block.scales[i * 6 + 2] = (m[0] & 63) + ((m[2] & 48) << 2);
+            dst_block.scales[i * 6 + 3] = (m[1] & 63) + ((m[3] & 48) << 2);
+            dst_block.scales[i * 6 + 4] = (s[2] & 15) + ((m[2] & 15) << 4);
+            dst_block.scales[i * 6 + 5] = (s[3] & 15) + ((m[3] & 15) << 4);
+        }
+
+        // Interleave q1 (low bits) and qh (high bits)
+        let q1_per_block = 32;
+        let qh_per_block = 4;
+        for i in 0..(q1_per_block * N / 8) {
+            let src_id = i % N;
+            let src_offset = (i / N) * 8;
+            let dst_offset = i * 8;
+            let src_ptr = tmp[src_id].q1.as_ptr();
+            for b in 0..8 {
+                dst_block.qs[dst_offset + b] = unsafe { *src_ptr.add(src_offset + b) };
+            }
+        }
+        for i in 0..(qh_per_block * N / 8) {
+            let src_id = i % N;
+            let src_offset = (i / N) * 8;
+            let dst_offset = i * 8;
+            let src_ptr = tmp[src_id].qh.as_ptr();
+            for b in 0..8 {
+                dst_block.qh[dst_offset + b] = unsafe { *src_ptr.add(src_offset + b) };
+            }
+        }
+
+        processed += 1;
+    }
+
+    processed
+}
+
+/// Repack Q5_K tensor to 16x1 format for GEMV operations
+///
+/// Layout: 16 source blocks stacked vertically (GEMV path).
+pub fn repack_q5_k_to_q5_kx16(
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+    dst: &mut [BlockQ5_Kx16],
+) -> usize {
+    const N: usize = 16;
+    let nrow = ((ne[0] as usize + BlockQ5_K::N - 1) / BlockQ5_K::N + N - 1) / N;
+    let mut processed = 0usize;
+    let total_blocks = (ne[0] as usize + BlockQ5_K::N - 1) / BlockQ5_K::N;
+
+    for row in 0..nrow {
+        let dst_block = &mut dst[row];
+
+        let mut tmp: [BlockQ5_K; N] = unsafe { core::mem::zeroed() };
+        for i in 0..N {
+            let block_idx = row * N + i;
+            if block_idx < total_blocks {
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
+                tmp[i] = unsafe { ptr.cast::<BlockQ5_K>().read() };
+            }
+        }
+
+        // Copy d[] and dmin[]
+        for i in 0..N {
+            dst_block.d[i] = tmp[i].d;
+            dst_block.dmin[i] = tmp[i].dmin;
+        }
+
+        // Interleave scales into compact form (same pattern as Q4_K x16)
+        let mut s = [0u8; 128];
+        let mut m = [0u8; 128];
+        for i in 0..4 {
+            for j in 0..16 {
+                let block_idx = row * N + j;
+                if block_idx < total_blocks {
+                    s[i * 16 + j] = tmp[j].scales[i] & 63;
+                    m[i * 16 + j] = tmp[j].scales[i + 4] & 63;
+                }
+            }
+        }
+        for i in 0..4 {
+            for j in 0..16 {
+                let block_idx = row * N + j;
+                if block_idx < total_blocks {
+                    s[64 + i * 16 + j] =
+                        ((tmp[j].scales[i] & 192) >> 2) | (tmp[j].scales[i + 8] & 15);
+                    m[64 + i * 16 + j] =
+                        ((tmp[j].scales[i + 4] & 192) >> 2) | ((tmp[j].scales[i + 8] & 240) >> 4);
+                }
+            }
+        }
+        for i in 0..128 {
+            dst_block.scales[i] = (s[i] & 15) | ((m[i] & 15) << 4);
+        }
+        for i in 0..64 {
+            dst_block.scales[128 + i] = ((s[i] & 48) >> 4)
+                | ((m[i] & 48) >> 2)
+                | (s[64 + i] & 48)
+                | ((m[64 + i] & 48) << 2);
+        }
+
+        // Interleave q1 (low bits) byte-by-byte (GEMV path)
+        let q1_per_block = 32;
+        let total_q1 = q1_per_block * N;
+        for i in 0..total_q1 {
+            let src_id = i % N;
+            let src_offset = i / N;
+            let block_idx = row * N + src_id;
+            if block_idx < total_blocks {
+                dst_block.qs[i] = tmp[src_id].q1[src_offset];
+            }
+        }
+
+        // Interleave qh (high bits) byte-by-byte (GEMV path)
+        let qh_per_block = 4;
+        let total_qh = qh_per_block * N;
+        for i in 0..total_qh {
+            let src_id = i % N;
+            let src_offset = i / N;
+            let block_idx = row * N + src_id;
+            if block_idx < total_blocks {
+                dst_block.qh[i] = tmp[src_id].qh[src_offset];
+            }
+        }
+
+        processed += 1;
+    }
+
+    processed
+}
+
 // ============================================================================
 // Q6_K repacking
 // ============================================================================
@@ -749,7 +1020,7 @@ pub fn repack_q6_k_to_q6_kx8(
         for i in 0..N {
             let block_idx = row * N + i;
             if block_idx < total_blocks {
-                let ptr = unsafe { src.as_ptr().add(block_idx * nb[1]) };
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
                 tmp[i] = unsafe { ptr.cast::<BlockQ6_K>().read() };
             }
         }
@@ -808,6 +1079,78 @@ pub fn repack_q6_k_to_q6_kx8_8(
     repack_q6_k_to_q6_kx8(src, ne, nb, dst)
 }
 
+/// Repack Q6_K tensor to 4x8 interleaved format
+///
+/// Layout: 4 source Q6_K blocks interleaved for GEMM operations.
+/// Q6_K has a simpler scale layout than Q4_K/Q5_K.
+pub fn repack_q6_k_to_q6_kx4(
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+    dst: &mut [BlockQ6_Kx4],
+) -> usize {
+    const N: usize = 4;
+    let nrow = ((ne[0] as usize + BlockQ6_K::N - 1) / BlockQ6_K::N + N - 1) / N;
+    let mut processed = 0usize;
+    let total_blocks = (ne[0] as usize + BlockQ6_K::N - 1) / BlockQ6_K::N;
+
+    for row in 0..nrow {
+        let dst_block = &mut dst[row];
+
+        // Gather N blocks from consecutive rows
+        let mut tmp: [BlockQ6_K; N] = unsafe { core::mem::zeroed() };
+        for i in 0..N {
+            let block_idx = row * N + i;
+            if block_idx < total_blocks {
+                let ptr = unsafe { src.as_ptr().add(block_idx * nb[0]) };
+                tmp[i] = unsafe { ptr.cast::<BlockQ6_K>().read() };
+            }
+        }
+
+        // Copy d[]
+        for i in 0..N {
+            dst_block.d[i] = tmp[i].d;
+        }
+
+        // Interleave ql (low bits) in chunks of 8 bytes
+        let ql_per_block = 128;
+        let total_ql = ql_per_block * N / 8;
+        for i in 0..total_ql {
+            let src_id = i % N;
+            let src_offset = (i / N) * 8;
+            let dst_offset = i * 8;
+            let src_ptr = tmp[src_id].ql.as_ptr();
+            for b in 0..8 {
+                dst_block.ql[dst_offset + b] = unsafe { *src_ptr.add(src_offset + b) };
+            }
+        }
+
+        // Interleave qh (high bits) in chunks of 8 bytes
+        let qh_per_block = 64;
+        let total_qh = qh_per_block * N / 8;
+        for i in 0..total_qh {
+            let src_id = i % N;
+            let src_offset = (i / N) * 8;
+            let dst_offset = i * 8;
+            let src_ptr = tmp[src_id].qh.as_ptr();
+            for b in 0..8 {
+                dst_block.qh[dst_offset + b] = unsafe { *src_ptr.add(src_offset + b) };
+            }
+        }
+
+        // Rearrange scales: interleave 16 scales from 4 blocks
+        for i in 0..N {
+            for j in 0..16 {
+                dst_block.scales[j * N + i] = tmp[i].scales[j];
+            }
+        }
+
+        processed += 1;
+    }
+
+    processed
+}
+
 // ============================================================================
 // IQ4_NL repacking
 // ============================================================================
@@ -822,20 +1165,23 @@ pub fn repack_iq4_nl_to_iq4_nlx4(
     const NBLOCKS: usize = BlockIQ4NLx4::N;
     const QK: usize = BlockIQ4NL::N;
 
-    let nrow = (ne[0] as usize + NBLOCKS - 1) / NBLOCKS;
+    // Calculate total blocks from element count (like Q4_K repack does)
+    let total_blocks = (ne[0] as usize + QK - 1) / QK;
+    let nrow = (total_blocks + NBLOCKS - 1) / NBLOCKS;
     let mut nblocks = 0usize;
 
     for i in 0..nrow {
         let dst_block = &mut dst[i];
 
         for j in 0..NBLOCKS {
-            let src_row = i * NBLOCKS + j;
-            if src_row >= ne[0] as usize {
+            let block_idx = i * NBLOCKS + j;
+            if block_idx >= total_blocks {
                 break;
             }
 
             unsafe {
-                let block_ptr = src.as_ptr().add(src_row * nb[1]);
+                // Read blocks sequentially using nb[0] as stride
+                let block_ptr = src.as_ptr().add(block_idx * nb[0]);
 
                 for k in 0..NBLOCKS {
                     let src_blk = &*(block_ptr.add(k * nb[0]).cast::<BlockIQ4NL>());
@@ -868,20 +1214,22 @@ pub fn repack_iq4_nl_to_iq4_nlx8(
     const NBLOCKS: usize = BlockIQ4NLx8::N;
     const QK: usize = BlockIQ4NL::N;
 
-    let nrow = (ne[0] as usize + NBLOCKS - 1) / NBLOCKS;
+    let total_blocks = (ne[0] as usize + QK - 1) / QK;
+    let nrow = (total_blocks + NBLOCKS - 1) / NBLOCKS;
     let mut nblocks = 0usize;
 
     for i in 0..nrow {
         let dst_block = &mut dst[i];
 
         for j in 0..NBLOCKS {
-            let src_row = i * NBLOCKS + j;
-            if src_row >= ne[0] as usize {
+            let block_idx = i * NBLOCKS + j;
+            if block_idx >= total_blocks {
                 break;
             }
 
             unsafe {
-                let block_ptr = src.as_ptr().add(src_row * nb[1]);
+                // Read blocks sequentially using nb[0] as stride
+                let block_ptr = src.as_ptr().add(block_idx * nb[0]);
 
                 for k in 0..NBLOCKS {
                     let src_blk = &*(block_ptr.add(k * nb[0]).cast::<BlockIQ4NL>());
@@ -914,20 +1262,22 @@ pub fn repack_iq4_nl_to_iq4_nlx16(
     const NBLOCKS: usize = BlockIQ4NLx16::N;
     const QK: usize = BlockIQ4NL::N;
 
-    let nrow = (ne[0] as usize + NBLOCKS - 1) / NBLOCKS;
+    let total_blocks = (ne[0] as usize + QK - 1) / QK;
+    let nrow = (total_blocks + NBLOCKS - 1) / NBLOCKS;
     let mut nblocks = 0usize;
 
     for i in 0..nrow {
         let dst_block = &mut dst[i];
 
         for j in 0..NBLOCKS {
-            let src_row = i * NBLOCKS + j;
-            if src_row >= ne[0] as usize {
+            let block_idx = i * NBLOCKS + j;
+            if block_idx >= total_blocks {
                 break;
             }
 
             unsafe {
-                let block_ptr = src.as_ptr().add(src_row * nb[1]);
+                // Read blocks sequentially using nb[0] as stride
+                let block_ptr = src.as_ptr().add(block_idx * nb[0]);
 
                 for k in 0..NBLOCKS {
                     let src_blk = &*(block_ptr.add(k * nb[0]).cast::<BlockIQ4NL>());
@@ -964,20 +1314,21 @@ pub fn repack_mxfp4_to_mxfp4x4(
     const NBLOCKS: usize = BlockMXFP4x4::N;
     const QK: usize = BlockMXFP4::N;
 
-    let nrow = (ne[0] as usize + NBLOCKS - 1) / NBLOCKS;
+    let total_blocks = (ne[0] as usize + QK - 1) / QK;
+    let nrow = (total_blocks + NBLOCKS - 1) / NBLOCKS;
     let mut nblocks = 0usize;
 
     for i in 0..nrow {
         let dst_block = &mut dst[i];
 
         for j in 0..NBLOCKS {
-            let src_row = i * NBLOCKS + j;
-            if src_row >= ne[0] as usize {
+            let block_idx = i * NBLOCKS + j;
+            if block_idx >= total_blocks {
                 break;
             }
 
             unsafe {
-                let block_ptr = src.as_ptr().add(src_row * nb[1]);
+                let block_ptr = src.as_ptr().add(block_idx * nb[0]);
 
                 for k in 0..NBLOCKS {
                     let src_blk = &*(block_ptr.add(k * nb[0]).cast::<BlockMXFP4>());
@@ -1011,20 +1362,21 @@ pub fn repack_mxfp4_to_mxfp4x8(
     const NBLOCKS: usize = BlockMXFP4x8::N;
     const QK: usize = BlockMXFP4::N;
 
-    let nrow = (ne[0] as usize + NBLOCKS - 1) / NBLOCKS;
+    let total_blocks = (ne[0] as usize + QK - 1) / QK;
+    let nrow = (total_blocks + NBLOCKS - 1) / NBLOCKS;
     let mut nblocks = 0usize;
 
     for i in 0..nrow {
         let dst_block = &mut dst[i];
 
         for j in 0..NBLOCKS {
-            let src_row = i * NBLOCKS + j;
-            if src_row >= ne[0] as usize {
+            let block_idx = i * NBLOCKS + j;
+            if block_idx >= total_blocks {
                 break;
             }
 
             unsafe {
-                let block_ptr = src.as_ptr().add(src_row * nb[1]);
+                let block_ptr = src.as_ptr().add(block_idx * nb[0]);
 
                 for k in 0..NBLOCKS {
                     let src_blk = &*(block_ptr.add(k * nb[0]).cast::<BlockMXFP4>());
@@ -1308,7 +1660,27 @@ pub fn gemv_q5_K_8x8_q8_K(
     ne: &[i64; 4],
     nb: &[usize; 4],
 ) -> usize {
-    repack_q5_k_to_q5_kx8(src, ne, nb, dst)
+    repack_q5_k_to_q5_kx8_8(src, ne, nb, dst)
+}
+
+/// GEMV repack for Q5_K to 4x8 layout
+pub fn gemv_q5_K_4x8_q8_K(
+    dst: &mut [BlockQ5_Kx4],
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+) -> usize {
+    repack_q5_k_to_q5_kx4(src, ne, nb, dst)
+}
+
+/// GEMV repack for Q5_K to 16x1 layout
+pub fn gemv_q5_K_16x1_q8_K(
+    dst: &mut [BlockQ5_Kx16],
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+) -> usize {
+    repack_q5_k_to_q5_kx16(src, ne, nb, dst)
 }
 
 pub fn gemv_q6_K_8x4_q8_K(
@@ -1522,6 +1894,46 @@ pub fn gemm_q6_K_8x8_q8_K(
     repack_q6_k_to_q6_kx8_8(src, ne, nb, dst)
 }
 
+/// GEMM helper for Q4_K 4x8 repacked format
+pub fn gemm_q4_K_4x8_q8_K(
+    dst: &mut [BlockQ4_Kx4],
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+) -> usize {
+    repack_q4_k_to_q4_kx4(src, ne, nb, dst)
+}
+
+/// GEMM helper for Q5_K 4x8 repacked format
+pub fn gemm_q5_K_4x8_q8_K(
+    dst: &mut [BlockQ5_Kx4],
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+) -> usize {
+    repack_q5_k_to_q5_kx4(src, ne, nb, dst)
+}
+
+/// GEMM helper for Q5_K 16x1 repacked format
+pub fn gemm_q5_K_16x1_q8_K(
+    dst: &mut [BlockQ5_Kx16],
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+) -> usize {
+    repack_q5_k_to_q5_kx16(src, ne, nb, dst)
+}
+
+/// GEMM helper for Q6_K 4x8 repacked format
+pub fn gemm_q6_K_4x8_q8_K(
+    dst: &mut [BlockQ6_Kx4],
+    src: &[u8],
+    ne: &[i64; 4],
+    nb: &[usize; 4],
+) -> usize {
+    repack_q6_k_to_q6_kx4(src, ne, nb, dst)
+}
+
 pub fn gemm_iq4_nl_4x4_q8_0(
     dst: &mut [BlockIQ4NLx4],
     src: &[u8],
@@ -1641,6 +2053,7 @@ mod tests {
         assert!(BlockQ4_Kx8::SIZE > 0);
         assert!(BlockQ2_Kx8::SIZE > 0);
         assert!(BlockQ5_Kx8::SIZE > 0);
+        assert!(BlockQ5_Kx16::SIZE > 0);
         assert!(BlockQ6_Kx8::SIZE > 0);
         assert!(BlockIQ4NLx4::SIZE > 0);
         assert!(BlockMXFP4x4::SIZE > 0);

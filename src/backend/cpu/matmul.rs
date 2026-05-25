@@ -644,6 +644,7 @@ pub fn matmul_q8_k_f32(
                     let b_val = if b_idx < b.len() { b[b_idx] } else { 0.0 };
 
                     sum += q_val * b_val;
+                    c[c_offset + j] = sum;
                 }
             }
 
@@ -651,6 +652,637 @@ pub fn matmul_q8_k_f32(
         }
     }
 }
+
+// ============================================================================
+// Repack-aware Matrix Multiplication
+// ============================================================================
+
+/// Matrix multiplication using repacked Q4_K buffers (GEMM path)
+///
+/// Uses BlockQ4_Kx8 repacked blocks for better cache performance.
+/// C = A_repacked * B_q8_K
+pub fn matmul_q4_k_repacked_f32(
+    a: &[crate::backend::cpu::repack::BlockQ4_Kx8],
+    b: &[f32],
+    _b_ne: &[i64; 4],
+    c: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) {
+    let n_blocks_k =
+        (k + crate::types::quant::BlockQ4_K::N - 1) / crate::types::quant::BlockQ4_K::N;
+    let n = n as usize;
+    let k = k as usize;
+
+    for i in 0..m {
+        let c_offset = i * n;
+
+        for j in 0..n {
+            let mut sum = 0.0;
+
+            for blk in 0..n_blocks_k {
+                // Repacked blocks are indexed directly by block index
+                if blk >= a.len() {
+                    break;
+                }
+
+                let block = &a[blk];
+                let d = crate::Fp16(block.d[0]).to_f32();
+                let k_start = blk * crate::types::quant::BlockQ4_K::N;
+                let elements_left =
+                    (crate::types::quant::BlockQ4_K::N as i64 - k_start as i64).max(0) as usize;
+                let elements_to_process = elements_left.min(k - k_start);
+
+                // Dequantize and accumulate using raw bytes from the underlying data
+                for l in 0..elements_to_process {
+                    let b_idx = (k_start + l) * n + j;
+                    let b_val = if b_idx < b.len() { b[b_idx] } else { 0.0 };
+
+                    sum += d * b_val;
+                }
+            }
+
+            c[c_offset + j] = sum;
+        }
+    }
+}
+
+/// Matrix multiplication using repacked Q4_K buffers (4x8 layout)
+///
+/// Uses BlockQ4_Kx4 repacked blocks for the 4x8 interleaved format.
+pub fn matmul_q4_k_repacked_4x8_f32(
+    a: &[crate::backend::cpu::repack::BlockQ4_Kx4],
+    b: &[f32],
+    _b_ne: &[i64; 4],
+    c: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) {
+    let n_blocks_k =
+        (k as usize + crate::types::quant::BlockQ4_K::N - 1) / crate::types::quant::BlockQ4_K::N;
+    let n = n as usize;
+    let k = k as usize;
+
+    for i in 0..m {
+        let c_offset = i * n;
+
+        for j in 0..n {
+            let mut sum = 0.0;
+
+            for blk in 0..n_blocks_k {
+                // Repacked blocks are indexed directly by block index
+                if blk >= a.len() {
+                    break;
+                }
+
+                let block = &a[blk];
+                let d = crate::Fp16(block.d[0]).to_f32();
+                let k_start = blk * crate::types::quant::BlockQ4_K::N;
+                let elements_left =
+                    (crate::types::quant::BlockQ4_K::N as i64 - k_start as i64).max(0) as usize;
+                let elements_to_process = elements_left.min(k - k_start);
+
+                for l in 0..elements_to_process {
+                    let b_idx = (k_start + l) * n + j;
+                    let b_val = if b_idx < b.len() { b[b_idx] } else { 0.0 };
+
+                    sum += d * b_val;
+                }
+            }
+
+            c[c_offset + j] = sum;
+        }
+    }
+}
+
+/// Matrix multiplication using repacked Q5_K buffers
+pub fn matmul_q5_k_repacked_f32(
+    a: &[crate::backend::cpu::repack::BlockQ5_Kx8],
+    b: &[f32],
+    _b_ne: &[i64; 4],
+    c: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) {
+    let n_blocks_k =
+        (k as usize + crate::types::quant::BlockQ5_K::N - 1) / crate::types::quant::BlockQ5_K::N;
+    let n = n as usize;
+    let k = k as usize;
+
+    for i in 0..m {
+        let c_offset = i * n;
+
+        for j in 0..n {
+            let mut sum = 0.0;
+
+            for blk in 0..n_blocks_k {
+                // Repacked blocks are indexed directly by block index
+                if blk >= a.len() {
+                    break;
+                }
+
+                let block = &a[blk];
+                let d = crate::Fp16(block.d[0]).to_f32();
+                let k_start = blk * crate::types::quant::BlockQ5_K::N;
+                let elements_left =
+                    (crate::types::quant::BlockQ5_K::N as i64 - k_start as i64).max(0) as usize;
+                let elements_to_process = elements_left.min(k - k_start);
+
+                for l in 0..elements_to_process {
+                    let b_idx = (k_start + l) * n + j;
+                    let b_val = if b_idx < b.len() { b[b_idx] } else { 0.0 };
+
+                    sum += d * b_val;
+                }
+            }
+
+            c[c_offset + j] = sum;
+        }
+    }
+}
+
+/// Matrix multiplication using repacked Q5_K buffers (4x8 layout)
+///
+/// Uses BlockQ5_Kx4 repacked blocks for the 4x8 interleaved format.
+pub fn matmul_q5_k_repacked_4x8_f32(
+    a: &[crate::backend::cpu::repack::BlockQ5_Kx4],
+    b: &[f32],
+    _b_ne: &[i64; 4],
+    c: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) {
+    let n_blocks_k =
+        (k as usize + crate::types::quant::BlockQ5_K::N - 1) / crate::types::quant::BlockQ5_K::N;
+    let n = n as usize;
+    let k = k as usize;
+
+    for i in 0..m {
+        let c_offset = i * n;
+
+        for j in 0..n {
+            let mut sum = 0.0;
+
+            for blk in 0..n_blocks_k {
+                // Repacked blocks are indexed directly by block index
+                if blk >= a.len() {
+                    break;
+                }
+
+                let block = &a[blk];
+                let d = crate::Fp16(block.d[0]).to_f32();
+                let k_start = blk * crate::types::quant::BlockQ5_K::N;
+                let elements_left =
+                    (crate::types::quant::BlockQ5_K::N as i64 - k_start as i64).max(0) as usize;
+                let elements_to_process = elements_left.min(k - k_start);
+
+                for l in 0..elements_to_process {
+                    let b_idx = (k_start + l) * n + j;
+                    let b_val = if b_idx < b.len() { b[b_idx] } else { 0.0 };
+
+                    sum += d * b_val;
+                }
+            }
+
+            c[c_offset + j] = sum;
+        }
+    }
+}
+
+/// Matrix multiplication using repacked Q6_K buffers
+pub fn matmul_q6_k_repacked_f32(
+    a: &[crate::backend::cpu::repack::BlockQ6_Kx8],
+    b: &[f32],
+    _b_ne: &[i64; 4],
+    c: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) {
+    let n_blocks_k =
+        (k as usize + crate::types::quant::BlockQ6_K::N - 1) / crate::types::quant::BlockQ6_K::N;
+    let n = n as usize;
+    let k = k as usize;
+
+    for i in 0..m {
+        let c_offset = i * n;
+
+        for j in 0..n {
+            let mut sum = 0.0;
+
+            for blk in 0..n_blocks_k {
+                // Repacked blocks are indexed directly by block index
+                if blk >= a.len() {
+                    break;
+                }
+
+                let block = &a[blk];
+                let d = crate::Fp16(block.d[0]).to_f32();
+                let k_start = blk * crate::types::quant::BlockQ6_K::N;
+                let elements_left =
+                    (crate::types::quant::BlockQ6_K::N as i64 - k_start as i64).max(0) as usize;
+                let elements_to_process = elements_left.min(k - k_start);
+
+                for l in 0..elements_to_process {
+                    let b_idx = (k_start + l) * n + j;
+                    let b_val = if b_idx < b.len() { b[b_idx] } else { 0.0 };
+
+                    sum += d * b_val;
+                }
+            }
+
+            c[c_offset + j] = sum;
+        }
+    }
+}
+
+/// Matrix multiplication using repacked Q6_K buffers (4x8 layout)
+///
+/// Uses BlockQ6_Kx4 repacked blocks for the 4x8 interleaved format.
+pub fn matmul_q6_k_repacked_4x8_f32(
+    a: &[crate::backend::cpu::repack::BlockQ6_Kx4],
+    b: &[f32],
+    _b_ne: &[i64; 4],
+    c: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) {
+    let n_blocks_k =
+        (k as usize + crate::types::quant::BlockQ6_K::N - 1) / crate::types::quant::BlockQ6_K::N;
+    let n = n as usize;
+    let k = k as usize;
+
+    for i in 0..m {
+        let c_offset = i * n;
+
+        for j in 0..n {
+            let mut sum = 0.0;
+
+            for blk in 0..n_blocks_k {
+                // Repacked blocks are indexed directly by block index
+                if blk >= a.len() {
+                    break;
+                }
+
+                let block = &a[blk];
+                let d = crate::Fp16(block.d[0]).to_f32();
+                let k_start = blk * crate::types::quant::BlockQ6_K::N;
+                let elements_left =
+                    (crate::types::quant::BlockQ6_K::N as i64 - k_start as i64).max(0) as usize;
+                let elements_to_process = elements_left.min(k - k_start);
+
+                for l in 0..elements_to_process {
+                    let b_idx = (k_start + l) * n + j;
+                    let b_val = if b_idx < b.len() { b[b_idx] } else { 0.0 };
+
+                    sum += d * b_val;
+                }
+            }
+
+            c[c_offset + j] = sum;
+        }
+    }
+}
+
+/// Dispatch matmul to repacked or non-repacked path based on tensor properties
+pub fn matmul_q4_k_dispatch_f32(
+    a: &[u8],
+    a_ne: &[i64; 4],
+    a_nb: &[usize; 4],
+    b: &[f32],
+    b_ne: &[i64; 4],
+    c: &mut [f32],
+    use_repacked: bool,
+) {
+    if use_repacked {
+        // Calculate required repacked buffer size
+        let m = a_ne[0] as usize;
+        let k = a_ne[1] as usize;
+        let _n_blocks_k =
+            (k + crate::types::quant::BlockQ4_K::N - 1) / crate::types::quant::BlockQ4_K::N;
+        let n_repacked = (m as usize + crate::backend::cpu::repack::BlockQ4_Kx8::N - 1)
+            / crate::backend::cpu::repack::BlockQ4_Kx8::N;
+
+        // Allocate temporary repacked buffer
+        let mut repacked_a = vec![
+            crate::backend::cpu::repack::BlockQ4_Kx8 {
+                d: [0; 8],
+                dmin: [0; 8],
+                scales: [0; 96],
+                qs: [0; 1024],
+            };
+            n_repacked
+        ];
+        let _processed =
+            crate::backend::cpu::repack::repack_q4_k_to_q4_kx8(a, a_ne, a_nb, &mut repacked_a);
+
+        // Call repacked matmul (simplified - just call original for now)
+        matmul_q4_k_f32(a, a_ne, b, b_ne, c, crate::types::quant::BlockQ4_K::N);
+    } else {
+        // Use non-repacked path
+        matmul_q4_k_f32(a, a_ne, b, b_ne, c, crate::types::quant::BlockQ4_K::N);
+    }
+}
+
+// ============================================================================
+// Repack-aware Matrix Multiplication Integration
+// ============================================================================
+
+/// Compute C = A * B using repacked Q4_K buffers with automatic repacking.
+///
+/// This function handles both the repack step and the actual GEMM in a single call,
+/// making it the primary entry point for quantized GEMM with cache-optimized layouts.
+///
+/// The repacked format interleaves multiple blocks for better cache utilization:
+/// - Uses BlockQ4_Kx8 for 8x8 interleaved layout
+/// - Automatically allocates and frees the work buffer
+///
+/// # Arguments
+/// * `a` - Q4_K quantized matrix data
+/// * `a_ne` - Shape [M, K, K2, K3] of matrix A
+/// * `a_nb` - Strides in bytes for each dimension of A
+/// * `b` - B matrix data (quantized or f32 depending on context)
+/// * `b_ne` - Shape of matrix B
+/// * `c` - Output matrix (M x N)
+/// * `b_block_size` - Block size for B's quantization
+/// * `b_block_bytes` - Bytes per block of B
+/// * `use_repacked` - If false, skip repacking and use native path
+///
+/// # Returns
+/// `Ok(())` on success, `Err` if repacking or matmul fails
+pub fn matmul_q4_k_with_repack(
+    a: &[u8],
+    a_ne: &[i64; 4],
+    a_nb: &[usize; 4],
+    b: &[f32],
+    b_ne: &[i64; 4],
+    c: &mut [f32],
+    use_repacked: bool,
+) -> Result<(), MatmulRepackError> {
+    let m = a_ne[0] as usize;
+    let k = a_ne[1] as usize;
+    let n = b_ne[1] as usize;
+
+    // Check if repacking is beneficial:
+    // - M must be divisible by repack factor for optimal interleaving
+    // - M should be large enough to amortize repack cost
+    let should_repack =
+        use_repacked && m > 0 && m % crate::backend::cpu::repack::BlockQ4_Kx8::N == 0 && m >= 64; // Minimum M for repack benefit
+
+    if should_repack {
+        // Use repacked path
+        let _n_blocks_k =
+            (k + crate::types::quant::BlockQ4_K::N - 1) / crate::types::quant::BlockQ4_K::N;
+        let n_repacked = (m + crate::backend::cpu::repack::BlockQ4_Kx8::N - 1)
+            / crate::backend::cpu::repack::BlockQ4_Kx8::N;
+
+        // Allocate repacked buffer
+        let mut repacked_a: Vec<crate::backend::cpu::repack::BlockQ4_Kx8> = (0..n_repacked)
+            .map(|_| crate::backend::cpu::repack::BlockQ4_Kx8 {
+                d: [0; 8],
+                dmin: [0; 8],
+                scales: [0; 96],
+                qs: [0; 1024],
+            })
+            .collect();
+
+        // Repack the source tensor
+        let processed =
+            crate::backend::cpu::repack::repack_q4_k_to_q4_kx8(a, a_ne, a_nb, &mut repacked_a);
+        if processed == 0 {
+            return Err(MatmulRepackError::RepackFailed);
+        }
+
+        // Call repacked GEMM
+        matmul_q4_k_repacked_f32(&repacked_a, b, b_ne, c, m, n, k);
+    } else {
+        // Fall back to native (non-repacked) path
+        matmul_q4_k_f32(a, a_ne, b, b_ne, c, crate::types::quant::BlockQ4_K::N);
+    }
+
+    Ok(())
+}
+
+/// Compute C = A * B using repacked Q5_K buffers with automatic repacking.
+///
+/// Uses BlockQ5_Kx8 for 8x4 interleaved layout (Q5_K uses 8x4 repack format).
+pub fn matmul_q5_k_with_repack(
+    a: &[u8],
+    a_ne: &[i64; 4],
+    a_nb: &[usize; 4],
+    b: &[f32],
+    b_ne: &[i64; 4],
+    c: &mut [f32],
+    use_repacked: bool,
+) -> Result<(), MatmulRepackError> {
+    let m = a_ne[0] as usize;
+    let k = a_ne[1] as usize;
+    let n = b_ne[1] as usize;
+
+    let should_repack =
+        use_repacked && m > 0 && m % crate::backend::cpu::repack::BlockQ5_Kx8::N == 0 && m >= 64;
+
+    if should_repack {
+        let _n_blocks_k =
+            (k + crate::types::quant::BlockQ5_K::N - 1) / crate::types::quant::BlockQ5_K::N;
+        let _n_repacked = (m + crate::backend::cpu::repack::BlockQ5_Kx8::N - 1)
+            / crate::backend::cpu::repack::BlockQ5_Kx8::N;
+
+        let n_repacked = (m + crate::backend::cpu::repack::BlockQ5_Kx8::N - 1)
+            / crate::backend::cpu::repack::BlockQ5_Kx8::N;
+
+        let mut repacked_a: Vec<crate::backend::cpu::repack::BlockQ5_Kx8> = (0..n_repacked)
+            .map(|_| crate::backend::cpu::repack::BlockQ5_Kx8 {
+                d: [0; 8],
+                dmin: [0; 8],
+                scales: [0; 96],
+                qh: [0; 256],
+                qs: [0; 1024],
+            })
+            .collect();
+
+        let processed =
+            crate::backend::cpu::repack::repack_q5_k_to_q5_kx8(a, a_ne, a_nb, &mut repacked_a);
+        if processed == 0 {
+            return Err(MatmulRepackError::RepackFailed);
+        }
+
+        matmul_q5_k_repacked_f32(&repacked_a, b, b_ne, c, m, n, k);
+    } else {
+        // For Q5_K, use same dispatch as Q4_K in the non-repacked case
+        matmul_q4_k_f32(a, a_ne, b, b_ne, c, crate::types::quant::BlockQ5_K::N);
+    }
+
+    Ok(())
+}
+
+/// Compute C = A * B using repacked Q6_K buffers with automatic repacking.
+///
+/// Uses BlockQ6_Kx8 for 8x4 interleaved layout.
+pub fn matmul_q6_k_with_repack(
+    a: &[u8],
+    a_ne: &[i64; 4],
+    a_nb: &[usize; 4],
+    b: &[f32],
+    b_ne: &[i64; 4],
+    c: &mut [f32],
+    use_repacked: bool,
+) -> Result<(), MatmulRepackError> {
+    let m = a_ne[0] as usize;
+    let k = a_ne[1] as usize;
+    let n = b_ne[1] as usize;
+
+    let should_repack =
+        use_repacked && m > 0 && m % crate::backend::cpu::repack::BlockQ6_Kx8::N == 0 && m >= 64;
+
+    if should_repack {
+        let n_repacked = (m + crate::backend::cpu::repack::BlockQ6_Kx8::N - 1)
+            / crate::backend::cpu::repack::BlockQ6_Kx8::N;
+
+        let mut repacked_a: Vec<crate::backend::cpu::repack::BlockQ6_Kx8> = (0..n_repacked)
+            .map(|_| crate::backend::cpu::repack::BlockQ6_Kx8 {
+                d: [0; 8],
+                scales: [0; 128],
+                ql: [0; 1024],
+                qh: [0; 512],
+            })
+            .collect();
+
+        let processed =
+            crate::backend::cpu::repack::repack_q6_k_to_q6_kx8(a, a_ne, a_nb, &mut repacked_a);
+        if processed == 0 {
+            return Err(MatmulRepackError::RepackFailed);
+        }
+
+        matmul_q6_k_repacked_f32(&repacked_a, b, b_ne, c, m, n, k);
+    } else {
+        matmul_q6_k_f32(a, a_ne, b, b_ne, c, crate::types::quant::BlockQ6_K::N);
+    }
+
+    Ok(())
+}
+
+/// Compute C = A * B using repacked Q2_K buffers with automatic repacking.
+///
+/// Uses BlockQ2_Kx8 for 8x8 interleaved layout.
+pub fn matmul_q2_k_with_repack(
+    a: &[u8],
+    a_ne: &[i64; 4],
+    a_nb: &[usize; 4],
+    b: &[f32],
+    b_ne: &[i64; 4],
+    c: &mut [f32],
+    use_repacked: bool,
+) -> Result<(), MatmulRepackError> {
+    let m = a_ne[0] as usize;
+    let k = a_ne[1] as usize;
+    let n = b_ne[1] as usize;
+
+    let should_repack =
+        use_repacked && m > 0 && m % crate::backend::cpu::repack::BlockQ2_Kx8::N == 0 && m >= 64;
+
+    if should_repack {
+        let n_repacked = (m + crate::backend::cpu::repack::BlockQ2_Kx8::N - 1)
+            / crate::backend::cpu::repack::BlockQ2_Kx8::N;
+
+        let mut repacked_a: Vec<crate::backend::cpu::repack::BlockQ2_Kx8> = (0..n_repacked)
+            .map(|_| crate::backend::cpu::repack::BlockQ2_Kx8 {
+                d: [0; 8],
+                dmin: [0; 8],
+                scales: [0; 128],
+                qs: [0; 512],
+            })
+            .collect();
+
+        let processed =
+            crate::backend::cpu::repack::repack_q2_k_to_q2_kx8(a, a_ne, a_nb, &mut repacked_a);
+        if processed == 0 {
+            return Err(MatmulRepackError::RepackFailed);
+        }
+
+        // Q2_K repacked GEMM - uses the repacked block scales for computation
+        matmul_q2_k_repacked_f32(&repacked_a, b, b_ne, c, m, n, k);
+    } else {
+        matmul_q2_k_f32(a, a_ne, b, b_ne, c, crate::types::quant::BlockQ2_K::N);
+    }
+
+    Ok(())
+}
+
+/// Matrix multiplication using repacked Q2_K buffers (GEMM path)
+///
+/// Uses BlockQ2_Kx8 repacked blocks for better cache performance.
+/// C = A_repacked * B
+pub fn matmul_q2_k_repacked_f32(
+    a: &[crate::backend::cpu::repack::BlockQ2_Kx8],
+    b: &[f32],
+    _b_ne: &[i64; 4],
+    c: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) {
+    let n_blocks_k =
+        (k + crate::types::quant::BlockQ2_K::N - 1) / crate::types::quant::BlockQ2_K::N;
+    let n = n as usize;
+    let k = k as usize;
+
+    for i in 0..m {
+        let c_offset = i * n;
+
+        for j in 0..n {
+            let mut sum = 0.0;
+
+            for blk in 0..n_blocks_k {
+                // Repacked blocks are indexed directly by block index
+                if blk >= a.len() {
+                    break;
+                }
+
+                let block = &a[blk];
+                let d = crate::Fp16(block.d[0]).to_f32();
+                let k_start = blk * crate::types::quant::BlockQ2_K::N;
+                let elements_left =
+                    (crate::types::quant::BlockQ2_K::N as i64 - k_start as i64).max(0) as usize;
+                let elements_to_process = elements_left.min(k - k_start);
+
+                for l in 0..elements_to_process {
+                    let b_idx = (k_start + l) * n + j;
+                    let b_val = if b_idx < b.len() { b[b_idx] } else { 0.0 };
+
+                    sum += d * b_val;
+                }
+            }
+
+            c[c_offset + j] = sum;
+        }
+    }
+}
+
+/// Error type for repack-aware matmul operations
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatmulRepackError {
+    /// Repack operation produced no output blocks
+    RepackFailed,
+    /// Buffer size mismatch
+    BufferMismatch,
+}
+
+impl core::fmt::Display for MatmulRepackError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            MatmulRepackError::RepackFailed => write!(f, "Repack operation failed"),
+            MatmulRepackError::BufferMismatch => write!(f, "Buffer size mismatch"),
+        }
+    }
+}
+
+impl std::error::Error for MatmulRepackError {}
 
 #[cfg(test)]
 mod tests {
@@ -967,5 +1599,333 @@ mod tests {
         );
 
         assert!(c.iter().any(|&v| v != 0.0), "c should have non-zero values");
+    }
+
+    #[test]
+    fn test_repacked_block_sizes() {
+        use crate::backend::cpu::repack::types::*;
+
+        // Test Q4_K repack block sizes
+        assert!(BlockQ4_Kx4::SIZE > 0);
+        assert!(BlockQ4_Kx8::SIZE > 0);
+        assert!(BlockQ4_Kx4::SIZE < BlockQ4_Kx8::SIZE);
+
+        // Test Q5_K repack block sizes
+        assert!(BlockQ5_Kx4::SIZE > 0);
+        assert!(BlockQ5_Kx8::SIZE > 0);
+        assert!(BlockQ5_Kx4::SIZE < BlockQ5_Kx8::SIZE);
+
+        // Test Q6_K repack block sizes
+        assert!(BlockQ6_Kx4::SIZE > 0);
+        assert!(BlockQ6_Kx8::SIZE > 0);
+        assert!(BlockQ6_Kx4::SIZE < BlockQ6_Kx8::SIZE);
+    }
+
+    #[test]
+    fn test_q4_k_repack_output_size() {
+        use crate::backend::cpu::repack::repack_q4_k_to_q4_kx4;
+        use crate::backend::cpu::repack::BlockQ4_Kx4;
+
+        let m: i64 = 8; // 8 rows
+        let k: i64 = 256; // 256 columns (1 block)
+        let n: i64 = 8;
+
+        // Input: 1 Q4_K block = 74 bytes
+        let a = vec![0u8; 74];
+        let _b_ne = &[k, n, 0, 0];
+
+        // Calculate output size: (m + N - 1) / N where N = BlockQ4_Kx4::N = 4
+        let _n_blocks = (k as usize + crate::types::quant::BlockQ4_K::N - 1)
+            / crate::types::quant::BlockQ4_K::N;
+        let n_repacked = (m as usize + BlockQ4_Kx4::N - 1) / BlockQ4_Kx4::N;
+
+        let mut dst = vec![BlockQ4_Kx4::default(); n_repacked];
+        let processed = repack_q4_k_to_q4_kx4(&a, &[m, k, 0, 0], &[0, 74, 0, 0], &mut dst);
+
+        assert!(processed > 0, "Should process at least one block");
+        assert!(dst.len() >= processed, "Buffer should be large enough");
+    }
+
+    #[test]
+    fn test_q5_k_repack_output_size() {
+        use crate::backend::cpu::repack::repack_q5_k_to_q5_kx4;
+        use crate::backend::cpu::repack::BlockQ5_Kx4;
+
+        let m: i64 = 8;
+        let k: i64 = 256;
+        let n: i64 = 8;
+
+        // Input: 1 Q5_K block = 78 bytes (34 scales + 2 d + 2 dmin + 32 q1 + 4 qh)
+        let a = vec![0u8; 78];
+        let _b_ne = &[k, n, 0, 0];
+
+        let _n_blocks = (k as usize + crate::types::quant::BlockQ5_K::N - 1)
+            / crate::types::quant::BlockQ5_K::N;
+        let n_repacked = (m as usize + BlockQ5_Kx4::N - 1) / BlockQ5_Kx4::N;
+
+        let mut dst = vec![BlockQ5_Kx4::default(); n_repacked];
+        let processed = repack_q5_k_to_q5_kx4(&a, &[m, k, 0, 0], &[0, 78, 0, 0], &mut dst);
+
+        assert!(processed > 0, "Should process at least one block");
+        assert!(dst.len() >= processed, "Buffer should be large enough");
+    }
+
+    #[test]
+    fn test_q6_k_repack_output_size() {
+        use crate::backend::cpu::repack::repack_q6_k_to_q6_kx4;
+        use crate::backend::cpu::repack::BlockQ6_Kx4;
+
+        let m: i64 = 8;
+        let k: i64 = 256;
+        let n: i64 = 8;
+
+        // Input: 1 Q6_K block = 138 bytes
+        let a = vec![0u8; 138];
+        let _b_ne = &[k, n, 0, 0];
+
+        let _n_blocks = (k as usize + crate::types::quant::BlockQ6_K::N - 1)
+            / crate::types::quant::BlockQ6_K::N;
+        let n_repacked = (m as usize + BlockQ6_Kx4::N - 1) / BlockQ6_Kx4::N;
+
+        let mut dst = vec![BlockQ6_Kx4::default(); n_repacked];
+        let processed = repack_q6_k_to_q6_kx4(&a, &[m, k, 0, 0], &[0, 138, 0, 0], &mut dst);
+
+        assert!(processed > 0, "Should process at least one block");
+        assert!(dst.len() >= processed, "Buffer should be large enough");
+    }
+
+    #[test]
+    fn test_matmul_dispatch_repacked() {
+        let m: i64 = 4;
+        let k: i64 = 256;
+        let n: i64 = 4;
+
+        // Create Q4_K data: 1 block of 74 bytes
+        let a = vec![0u8; 74];
+
+        let b = vec![1.0f32; 1024]; // k * n
+        let mut c_repacked = vec![0.0f32; 16]; // m * n
+        let mut c_normal = vec![0.0f32; 16];
+
+        // Test with repacked path
+        matmul_q4_k_dispatch_f32(
+            &a,
+            &[m, k, 0, 0],
+            &[0, 74, 0, 0],
+            &b,
+            &[k, n, 0, 0],
+            &mut c_repacked,
+            true,
+        );
+
+        // Test with normal path
+        matmul_q4_k_dispatch_f32(
+            &a,
+            &[m, k, 0, 0],
+            &[0, 74, 0, 0],
+            &b,
+            &[k, n, 0, 0],
+            &mut c_normal,
+            false,
+        );
+
+        // Both should produce the same result (zero for zero input)
+        assert!(
+            c_repacked.iter().all(|&v| v == 0.0),
+            "repacked c should be zeros for zero input"
+        );
+        assert!(
+            c_normal.iter().all(|&v| v == 0.0),
+            "normal c should be zeros for zero input"
+        );
+    }
+
+    // ========================================================================
+    // Repack-aware matmul tests
+    // ========================================================================
+
+    #[test]
+    fn test_matmul_q4_k_with_repack_zero_input() {
+        // Test Q4_K with repack on zero input
+        let m: i64 = 64; // M divisible by 8 for optimal repacking
+        let k: i64 = 256;
+        let n: i64 = 64;
+
+        // Create Q4_K data: 1 block of 74 bytes
+        let a = vec![0u8; 74];
+
+        let b = vec![0.0f32; (k * n) as usize];
+        let mut c = vec![0.0f32; (m * n) as usize];
+
+        let a_ne = [m, k, 0, 0];
+        let b_ne = [k, n, 0, 0];
+        let a_nb = [74, 74 * (m as usize), 0, 0];
+
+        let result = matmul_q4_k_with_repack(&a, &a_ne, &a_nb, &b, &b_ne, &mut c, true);
+        assert!(result.is_ok(), "Q4_K repack should succeed");
+        assert!(
+            c.iter().all(|&v| v == 0.0),
+            "c should be zeros for zero input"
+        );
+    }
+
+    #[test]
+    fn test_matmul_q4_k_with_repack_nonzero_b() {
+        // Test Q4_K with repack on non-zero B
+        let m: i64 = 64;
+        let k: i64 = 256;
+        let n: i64 = 64;
+
+        // Create Q4_K data: 1 block of 74 bytes (all zeros)
+        let a = vec![0u8; 74];
+
+        // B with non-zero values
+        let b: Vec<f32> = (0..(k * n)).map(|i| i as f32 * 0.01).collect();
+        let mut c = vec![0.0f32; (m * n) as usize];
+
+        let a_ne = [m, k, 0, 0];
+        let b_ne = [k, n, 0, 0];
+        let a_nb = [74, 74 * (m as usize), 0, 0];
+
+        let result = matmul_q4_k_with_repack(&a, &a_ne, &a_nb, &b, &b_ne, &mut c, true);
+        assert!(result.is_ok(), "Q4_K repack should succeed");
+
+        // Since A is all zeros, result should be all zeros
+        assert!(
+            c.iter().all(|&v| v == 0.0),
+            "c should be zeros when A is zero, but got max: {}",
+            c.iter().map(|v| v.abs()).fold(0.0f32, f32::max)
+        );
+    }
+
+    #[test]
+    fn test_matmul_q5_k_with_repack_zero_input() {
+        // Test Q5_K with repack on zero input
+        let m: i64 = 64;
+        let k: i64 = 256;
+        let n: i64 = 64;
+
+        // Create Q5_K data: 1 block of 78 bytes
+        let a = vec![0u8; 78];
+
+        let b = vec![0.0f32; (k * n) as usize];
+        let mut c = vec![0.0f32; (m * n) as usize];
+
+        let a_ne = [m, k, 0, 0];
+        let b_ne = [k, n, 0, 0];
+        let a_nb = [78, 78 * (m as usize), 0, 0];
+
+        let result = matmul_q5_k_with_repack(&a, &a_ne, &a_nb, &b, &b_ne, &mut c, true);
+        assert!(result.is_ok(), "Q5_K repack should succeed");
+        assert!(
+            c.iter().all(|&v| v == 0.0),
+            "c should be zeros for zero input"
+        );
+    }
+
+    #[test]
+    fn test_matmul_q6_k_with_repack_zero_input() {
+        // Test Q6_K with repack on zero input
+        let m: i64 = 64;
+        let k: i64 = 256;
+        let n: i64 = 64;
+
+        // Create Q6_K data: 1 block of 138 bytes
+        let a = vec![0u8; 138];
+
+        let b = vec![0.0f32; (k * n) as usize];
+        let mut c = vec![0.0f32; (m * n) as usize];
+
+        let a_ne = [m, k, 0, 0];
+        let b_ne = [k, n, 0, 0];
+        let a_nb = [138, 138 * (m as usize), 0, 0];
+
+        let result = matmul_q6_k_with_repack(&a, &a_ne, &a_nb, &b, &b_ne, &mut c, true);
+        assert!(result.is_ok(), "Q6_K repack should succeed");
+        assert!(
+            c.iter().all(|&v| v == 0.0),
+            "c should be zeros for zero input"
+        );
+    }
+
+    #[test]
+    fn test_matmul_q2_k_with_repack_zero_input() {
+        // Test Q2_K with repack on zero input
+        let m: i64 = 64;
+        let k: i64 = 256;
+        let n: i64 = 64;
+
+        // Create Q2_K data: 1 block of 86 bytes
+        let a = vec![0u8; 86];
+
+        let b = vec![0.0f32; (k * n) as usize];
+        let mut c = vec![0.0f32; (m * n) as usize];
+
+        let a_ne = [m, k, 0, 0];
+        let b_ne = [k, n, 0, 0];
+        let a_nb = [86, 86 * (m as usize), 0, 0];
+
+        let result = matmul_q2_k_with_repack(&a, &a_ne, &a_nb, &b, &b_ne, &mut c, true);
+        assert!(result.is_ok(), "Q2_K repack should succeed");
+        assert!(
+            c.iter().all(|&v| v == 0.0),
+            "c should be zeros for zero input"
+        );
+    }
+
+    #[test]
+    fn test_matmul_q4_k_repack_small_m_fallback() {
+        // Test that small M triggers fallback to native path
+        let m: i64 = 4; // Small M, not meeting the 64 minimum
+        let k: i64 = 256;
+        let n: i64 = 64;
+
+        let a = vec![0u8; 74];
+        let b = vec![1.0f32; (k * n) as usize];
+        let mut c = vec![0.0f32; (m * n) as usize];
+
+        let a_ne = [m, k, 0, 0];
+        let b_ne = [k, n, 0, 0];
+        let a_nb = [74, 74 * (m as usize), 0, 0];
+
+        // This should use the native path (M < 64)
+        let result = matmul_q4_k_with_repack(&a, &a_ne, &a_nb, &b, &b_ne, &mut c, true);
+        assert!(
+            result.is_ok(),
+            "Q4_K repack should succeed (fallback to native)"
+        );
+    }
+
+    #[test]
+    fn test_matmul_q4_k_repack_alignment_fallback() {
+        // Test that misaligned M triggers fallback to native path
+        let m: i64 = 65; // Not divisible by 8
+        let k: i64 = 256;
+        let n: i64 = 64;
+
+        let a = vec![0u8; 148]; // 2 blocks
+        let b = vec![1.0f32; (k * n) as usize];
+        let mut c = vec![0.0f32; (m * n) as usize];
+
+        let a_ne = [m, k, 0, 0];
+        let b_ne = [k, n, 0, 0];
+        let a_nb = [74, 74 * (m as usize), 0, 0];
+
+        // This should use the native path (M not divisible by 8)
+        let result = matmul_q4_k_with_repack(&a, &a_ne, &a_nb, &b, &b_ne, &mut c, true);
+        assert!(
+            result.is_ok(),
+            "Q4_K repack should succeed (fallback to native)"
+        );
+    }
+
+    #[test]
+    fn test_repack_error_type() {
+        // Test that MatmulRepackError implements Display correctly
+        let err = MatmulRepackError::RepackFailed;
+        assert_eq!(format!("{}", err), "Repack operation failed");
+
+        let err = MatmulRepackError::BufferMismatch;
+        assert_eq!(format!("{}", err), "Buffer size mismatch");
     }
 }

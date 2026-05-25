@@ -30,7 +30,7 @@
 #![cfg_attr(feature = "amx", feature(x86_amx_intrinsics))]
 
 mod allocator;
-mod backend;
+pub mod backend;
 mod compute;
 mod context;
 pub mod custom_ops;

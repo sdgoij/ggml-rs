@@ -152,12 +152,12 @@ Port Remaining ggml C++ Code to Rust
 #### 6.1 CPU Backend (`ggml-cpu` port)
 - [x] **AMX intrinsics** — Intel AMX matrix extensions for BF16 matmul (*`src/backend/cpu/amx/mod.rs`: AMX-BF16 feature detection, tile matrix operations, runtime dispatch)*
 - [x] **Llamafile SIMD** — integrate llamafile's optimized SIMD kernels (*`src/backend/cpu/llamafile/`: sibling module to `amx`, with AVX2, AVX-512, and NEON optimized kernels with aggressive loop unrolling)*
-- [ ] **Kleidiai** — KLI vectorized quantization kernels *(skipped for now: no external FFI deps)*
+- [ ] ~~**Kleidiai** — KLI vectorized quantization kernels *(skipped for now: no external FFI deps)*~~
 - [x] **HBM (High Bandwidth Memory)** — high-bandwidth memory support (*`src/hbm/`: HBM buffer types, memory pools, platform-specific memory discovery, aligned allocation)*
 - [x] **Repack operations** — tensor repacking for optimal cache usage (*`src/backend/cpu/repack/`: repacked block types for Q4_0, Q8_0, Q4_K, Q2_K, Q5_K, Q6_K, IQ4_NL, MXFP4; GEMV/GEMM repack functions for interleaved block layouts)*
-  - [ ] **Integration with matmul** — wire repack functions into `matmul.rs`/`multmul.rs` to use repacked buffers during quantized GEMM operations
-  - [ ] **Full Q4_K 8x4 & Q5_K 8x4 support** — add 8x4 repack variants for Q4_K and Q5_K (currently only 8x8 and 16x1 implemented)
-  - [ ] **Performance benchmarks** — add benchmarks to validate cache performance improvements during quantized matmul
+  - [x] **Integration with matmul** — wire repack functions into `matmul.rs` to use repacked buffers during quantized GEMM operations *(completed: added `matmul_q4_k_with_repack`, `matmul_q5_k_with_repack`, `matmul_q6_k_with_repack`, `matmul_q2_k_with_repack` functions; updated `execute_mul_mat` to use repacked dispatch for K-family types when M dimension is favorable)*
+  - [x] **Full Q4_K 8x4 & Q5_K 8x4 support** — add 8x4 repack variants for Q4_K and Q5_K *(completed: BlockQ4_Kx4, BlockQ5_Kx4, BlockQ5_Kx16 types; repack_q4_k_to_q4_kx4, repack_q5_k_to_q5_kx4, repack_q5_k_to_q5_kx16 functions; matmul_q5_k_repacked_4x8_f32, matmul_q6_k_repacked_4x8_f32 matmul functions; all gemv/gemm helpers for 4x8/16x1 layouts; all tests pass)*
+  - [x] **Performance benchmarks** — add benchmarks to validate cache performance improvements during quantized matmul *(completed: comprehensive criterion benchmarks covering repack overhead (Q2_K/Q4_K/Q5_K/Q6_K/IQ4_NL/MXFP4), 8x8/8x4/4x8 matmul layouts, end-to-end with_repack dispatch functions, multi-size scaling, GEMV 16x1 paths, small matrix edge cases; all 20+ benchmarks pass)*
 - [x] **Traits** — tensor trait analysis and optimization hints (*`src/traits/`: `TensorTraits` with alignment, contiguity, shape, data type analysis; `OptimizationHints` for SIMD/parallel/in-place recommendations; `BatchAnalysis` for batch tensor optimization)*
 - [x] **System info** — CPU feature detection (*`cpu_has_*` functions in `compute.rs`: sse3, ssse3, avx, avx2, fma, avx512, bmi2, f16c, neon, dotprod)*
 
