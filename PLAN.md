@@ -147,7 +147,7 @@ Port Remaining ggml C++ Code to Rust
 ### Phase 6: Backend-Specific Optimizations
 
 #### 6.1 CPU Backend (`ggml-cpu` port)
-- [ ] **AMX intrinsics** — Intel AMX matrix extensions for BF16 matmul
+- [x] **AMX intrinsics** — Intel AMX matrix extensions for BF16 matmul (*`src/backend/cpu/amx/mod.rs`: AMX-BF16 feature detection, tile matrix operations, runtime dispatch)*
 - [ ] **Llamafile SIMD** — integrate llamafile's optimized SIMD kernels
 - [ ] **Kleidiai** — KLI vectorized quantization kernels
 - [ ] **HBM (High Bandwidth Memory)** — high-bandwidth memory support

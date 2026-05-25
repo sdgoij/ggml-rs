@@ -28,6 +28,7 @@ cpu = []  # Enable CPU backend
 gpu = []  # Enable GPU backend (CUDA, Metal, etc.)
 cuda = []  # Enable CUDA backend (compiles ggml-cuda)
 metal = []  # Enable Metal backend
+amx = []  # Enable Intel AMX-BF16 support (requires nightly Rust)
 
 [dev-dependencies]
 rand = "0.8"

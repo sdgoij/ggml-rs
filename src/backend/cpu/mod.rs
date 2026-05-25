@@ -4,6 +4,7 @@
 //! It mirrors the functionality found in `ggml/src/ggml-cpu/ops.cpp`.
 
 pub mod activation;
+pub mod amx;
 pub mod r#async;
 pub mod binary_ops;
 pub mod conv;
@@ -410,7 +411,20 @@ pub fn execute_mul_mat(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &cra
             let a_ne = [src0.ne[0], src0.ne[1], src0.ne[2], src0.ne[3]];
             let b_ne = [src1.ne[0], src1.ne[1], src1.ne[2], src1.ne[3]];
 
-            matmul::matmul_bf16(src0_data, &a_ne, src1_data, &b_ne, dst_data);
+            // Use AMX-aware BF16 matmul if AMX-BF16 is available
+            #[cfg(target_arch = "x86_64")]
+            {
+                if amx::amx_bf16_available() {
+                    amx::matmul_bf16_amx_safe(src0_data, &a_ne, src1_data, &b_ne, dst_data);
+                } else {
+                    matmul::matmul_bf16(src0_data, &a_ne, src1_data, &b_ne, dst_data);
+                }
+            }
+
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                matmul::matmul_bf16(src0_data, &a_ne, src1_data, &b_ne, dst_data);
+            }
         }
         Type::Q4_0 => {
             let src0_data =

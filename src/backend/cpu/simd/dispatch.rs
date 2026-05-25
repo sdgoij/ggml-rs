@@ -44,10 +44,25 @@ mod x86_features {
         std::is_x86_feature_detected!("f16c")
     }
 
+    pub fn has_amx_bf16() -> bool {
+        // AMX-BF16 detection requires the x86_amx_intrinsics feature
+        // For now, we assume it's not available unless the amx feature is enabled
+        #[cfg(feature = "amx")]
+        {
+            unsafe { core::arch::x86::is_amx_bf16_enabled() }
+        }
+        #[cfg(not(feature = "amx"))]
+        {
+            false
+        }
+    }
+
     /// Get the highest supported SIMD ISA level
     #[inline]
     pub fn simd_level() -> super::SimdLevel {
-        if has_avx512f() && has_fma() {
+        if has_amx_bf16() {
+            super::SimdLevel::AMX
+        } else if has_avx512f() && has_fma() {
             super::SimdLevel::Avx512
         } else if has_avx2() && has_fma() {
             super::SimdLevel::Avx2
@@ -110,6 +125,8 @@ pub enum SimdLevel {
     Neon = 4,
     /// ARM SVE dot product
     ArmDotProd = 5,
+    /// Intel AMX-BF16
+    AMX = 6,
 }
 
 impl SimdLevel {
@@ -126,6 +143,11 @@ impl SimdLevel {
     #[inline]
     pub fn is_neon_or_above(&self) -> bool {
         matches!(self, SimdLevel::Neon | SimdLevel::ArmDotProd)
+    }
+
+    #[inline]
+    pub fn is_amx(&self) -> bool {
+        matches!(self, SimdLevel::AMX)
     }
 }
 
@@ -197,7 +219,7 @@ pub fn simd_width_f32() -> usize {
         SimdLevel::Scalar => 1,
         SimdLevel::SSE41 | SimdLevel::Neon => 4,
         SimdLevel::Avx2 => 8,
-        SimdLevel::Avx512 | SimdLevel::ArmDotProd => 16,
+        SimdLevel::Avx512 | SimdLevel::ArmDotProd | SimdLevel::AMX => 16,
     }
 }
 
@@ -311,7 +333,7 @@ mod tests {
                 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
                 assert!(matches!(level, SimdLevel::Scalar));
             }
-            SimdLevel::SSE41 | SimdLevel::Avx2 | SimdLevel::Avx512 => {
+            SimdLevel::SSE41 | SimdLevel::Avx2 | SimdLevel::Avx512 | SimdLevel::AMX => {
                 // On x86_64, we should detect at least SSE41
                 #[cfg(target_arch = "x86_64")]
                 assert!(level.is_sse41_or_above());

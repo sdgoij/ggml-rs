@@ -27,6 +27,8 @@
 //! let z = add(&x, &y);
 //! ```
 
+#![cfg_attr(feature = "amx", feature(x86_amx_intrinsics))]
+
 mod allocator;
 mod backend;
 mod compute;
