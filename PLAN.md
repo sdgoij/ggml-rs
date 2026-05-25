@@ -221,10 +221,10 @@ Port Remaining ggml C++ Code to Rust
 - [x] **`ggml_build_backward`** — backward graph building (*`build_backward` in `graph.rs`*)
 - [x] **`ggml_graph_cpy`** — graph copy (*`graph_cpy` in `graph.rs`*)
 - [x] **`ggml_graph_view`** — graph view (*`graph_view` in `graph.rs`*)
-- [ ] **`ggml_graph_size`** — return number of nodes in graph (*not yet implemented; graph has `n_nodes` field but no public accessor function*)
-- [ ] **`ggml_graph_mem_size`** — return minimum memory size for graph (*not yet implemented; needs to walk graph and compute max tensor memory requirement*)
-- [ ] **`ggml_graph_dup`** — deep copy of graph with new node allocations (*not yet implemented; `graph_cpy` does shallow copy*)
-- [ ] **`ggml_graph_reset`** — reset graph nodes to zero (*not yet implemented; clear graph and reset all node tensors*)
+- [x] **`ggml_graph_size`** — return number of nodes in graph (*`graph_size` in `graph.rs`*)
+- [x] **`ggml_graph_mem_size`** — return minimum memory size for graph (*`graph_mem_size` in `graph.rs`*)
+- [x] **`ggml_graph_dup`** — deep copy of graph with new node allocations (*`graph_dup` in `graph.rs`*)
+- [x] **`ggml_graph_reset`** — reset graph nodes to zero (*`graph_reset` in `graph.rs`*)
 
 ### Phase 8: Optimizer & Advanced Features
 
@@ -321,10 +321,10 @@ Port Remaining ggml C++ Code to Rust
 - Added comprehensive tests for all new utility functions in `tensor.rs`
 
 ### Graph API (`src/graph.rs`)
-- [ ] **`graph_size(graph)`** — public accessor returning `graph.n_nodes`
-- [ ] **`graph_mem_size(graph)`** — walk graph nodes and compute max tensor memory requirement
-- [ ] **`graph_dup(graph)`** — deep copy with new node allocations (separate from `graph_cpy` which is shallow)
-- [ ] **`graph_reset(graph)`** — reset all graph nodes to zero state
+- [x] **`graph_size(graph)`** — public accessor returning `graph.n_nodes`
+- [x] **`graph_mem_size(graph)`** — walk graph nodes and compute max tensor memory requirement
+- [x] **`graph_dup(graph)`** — deep copy with new node allocations (separate from `graph_cpy` which is shallow)
+- [x] **`graph_reset(graph)`** — reset all graph nodes to zero state
 
 ### Additional Missing Features
 - [ ] **LayerNorm** — forward pass (enum exists but no implementation in `normalization.rs`)

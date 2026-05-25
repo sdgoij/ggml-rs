@@ -2157,6 +2157,7 @@ pub fn n_dims(tensor: &Tensor) -> i32 {
 }
 
 /// Get number of elements
+#[allow(dead_code)]
 pub fn nelements(tensor: &Tensor) -> i64 {
     tensor.nelements()
 }
@@ -2208,6 +2209,7 @@ pub fn are_same_stride(t0: &Tensor, t1: &Tensor) -> bool {
 }
 
 /// Check if tensor can be repeated
+#[allow(dead_code)]
 pub fn can_repeat(t0: &Tensor, t1: &Tensor) -> bool {
     // Check if t0 can be repeated to match t1's shape
     t0.n_dims() <= t1.n_dims() && (0..t0.n_dims()).all(|i| t0.ne[i] == 1 || t0.ne[i] == t1.ne[i])
@@ -2673,6 +2675,144 @@ pub fn graph_view(graph: &Graph, n_threads: usize) -> Graph {
 
     view.modified = graph.modified;
     view
+}
+
+/// Get the size (number of nodes) in a graph
+///
+/// This is a public accessor for `graph.n_nodes`, providing
+/// the GGML C API compatibility function `ggml_graph_size`.
+///
+/// # Arguments
+/// * `graph` - Reference to the graph
+///
+/// # Returns
+/// The number of nodes in the graph
+pub fn graph_size(graph: &Graph) -> usize {
+    graph.n_nodes()
+}
+
+/// Get the minimum memory size required for a graph
+///
+/// This walks through all graph nodes and computes the maximum
+/// tensor memory requirement, which represents the minimum buffer
+/// size needed to execute the graph.
+///
+/// This corresponds to `ggml_graph_mem_size` in the C API.
+///
+/// # Arguments
+/// * `graph` - Reference to the graph
+///
+/// # Returns
+/// The minimum memory size in bytes required to execute this graph
+pub fn graph_mem_size(graph: &Graph) -> usize {
+    let mut max_size: usize = 0;
+
+    for i in 0..graph.n_nodes {
+        if let Some(node) = graph.node(i) {
+            // Get the tensor size, padded to alignment
+            let tensor_size = unsafe { (*node.tensor).nbytes_pad() };
+            if tensor_size > max_size {
+                max_size = tensor_size;
+            }
+        }
+    }
+
+    max_size
+}
+
+/// Deep copy a graph with new node allocations
+///
+/// This creates a completely independent copy of the graph,
+/// including new allocations for all tensors. This is different
+/// from `graph_view` which creates a shallow view sharing the same nodes.
+///
+/// This corresponds to `ggml_graph_dup` in the C API.
+///
+/// # Arguments
+/// * `graph` - Source graph to duplicate
+///
+/// # Returns
+/// A new `Graph` with deep-copied nodes, or an error if the graph is too large
+pub fn graph_dup(graph: &Graph) -> Result<Graph, &'static str> {
+    let mut dup = Graph::new();
+    dup.n_threads = graph.n_threads;
+
+    for i in 0..graph.n_nodes {
+        if let Some(node) = graph.node(i) {
+            // Clone the tensor data
+            let tensor = unsafe { &*node.tensor };
+            let mut new_tensor = Tensor::new(tensor.type_, &tensor.ne);
+
+            // Copy tensor data if it exists
+            if !tensor.data.is_null() {
+                let tensor_bytes = tensor.nbytes();
+                // Allocate new memory for the tensor data
+                let data_ptr = unsafe {
+                    std::alloc::alloc_zeroed(
+                        std::alloc::Layout::from_size_align(tensor_bytes, MEM_ALIGN).unwrap(),
+                    )
+                } as *mut std::ffi::c_void;
+                // Copy the data
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        tensor.data as *const u8,
+                        data_ptr as *mut u8,
+                        tensor_bytes,
+                    );
+                }
+                new_tensor.data = data_ptr;
+            }
+
+            // Copy operation parameters
+            new_tensor.op = tensor.op;
+            new_tensor.op_params = tensor.op_params;
+            new_tensor.flags = tensor.flags;
+
+            // Clone source tensor pointers (shallow for sources)
+            let mut new_src = [std::ptr::null_mut(); MAX_SRC];
+            for j in 0..MAX_SRC {
+                if j < tensor.src.len() && !tensor.src[j].is_null() {
+                    new_src[j] = tensor.src[j];
+                }
+            }
+            new_tensor.src = new_src;
+
+            // Copy view information
+            new_tensor.view_src = tensor.view_src;
+            new_tensor.view_offs = tensor.view_offs;
+
+            // Copy name
+            new_tensor.name = tensor.name;
+
+            // Create the graph node with the new tensor
+            let tensor_ptr = Box::into_raw(Box::new(new_tensor));
+            let graph_node = GraphNode::new(tensor_ptr, tensor.op);
+            let node_ptr = Box::into_raw(Box::new(graph_node));
+
+            dup.add_node(node_ptr)?;
+
+            // Copy next/prev relationships
+            let dup_node = dup.node_mut(dup.n_nodes() - 1).unwrap();
+            dup_node.n_prev = node.n_prev;
+            dup_node.n_next = node.n_next;
+            dup_node.op_params = node.op_params;
+        }
+    }
+
+    Ok(dup)
+}
+
+/// Reset all graph nodes to zero state
+///
+/// This clears all nodes from the graph and resets it to an empty state,
+/// while preserving the allocated capacity.
+///
+/// This corresponds to `ggml_graph_reset` in the C API.
+///
+/// # Arguments
+/// * `graph` - Mutable reference to the graph to reset
+pub fn graph_reset(graph: &mut Graph) {
+    graph.clear();
 }
 
 #[cfg(test)]
@@ -3204,5 +3344,77 @@ mod tests {
         assert_eq!(view.n_nodes(), 1);
         assert_eq!(view.n_threads, 8);
         assert_eq!(view.n_nodes_max, graph.n_nodes);
+    }
+
+    #[test]
+    fn test_graph_size() {
+        let graph = Graph::new();
+        assert_eq!(graph_size(&graph), 0);
+
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+        let tensor = Box::new(Tensor::new(Type::F32, &ne));
+        let tensor_ptr = &*tensor as *const Tensor as *mut Tensor;
+        let node = Box::into_raw(Box::new(GraphNode::new(tensor_ptr, Op::None)));
+        graph.add_node(node).unwrap();
+        graph.n_nodes = 1;
+
+        assert_eq!(graph_size(&graph), 1);
+    }
+
+    #[test]
+    fn test_graph_mem_size() {
+        let graph = Graph::new();
+        assert_eq!(graph_mem_size(&graph), 0);
+
+        let mut graph = Graph::new();
+        let ne = [10, 10, 0, 0];
+        let tensor = Tensor::new(Type::F32, &ne);
+        let tensor_bytes = tensor.nbytes_pad();
+        let tensor_ptr = Box::into_raw(Box::new(tensor));
+        let node = Box::into_raw(Box::new(GraphNode::new(tensor_ptr, Op::None)));
+        graph.add_node(node).unwrap();
+        graph.n_nodes = 1;
+
+        let mem_size = graph_mem_size(&graph);
+        assert!(mem_size >= tensor_bytes);
+    }
+
+    #[test]
+    fn test_graph_reset() {
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+        let tensor = Box::new(Tensor::new(Type::F32, &ne));
+        let tensor_ptr = &*tensor as *const Tensor as *mut Tensor;
+        let node = Box::into_raw(Box::new(GraphNode::new(tensor_ptr, Op::None)));
+        graph.add_node(node).unwrap();
+        graph.n_nodes = 1;
+
+        assert_eq!(graph.n_nodes(), 1);
+
+        graph_reset(&mut graph);
+
+        assert_eq!(graph.n_nodes(), 0);
+    }
+
+    #[test]
+    fn test_graph_dup() {
+        let mut graph = Graph::new();
+        let ne = [10, 0, 0, 0];
+        let tensor = Tensor::new(Type::F32, &ne);
+        let tensor_ptr = Box::into_raw(Box::new(tensor));
+        let node = Box::into_raw(Box::new(GraphNode::new(tensor_ptr, Op::None)));
+        graph.add_node(node).unwrap();
+        graph.n_nodes = 1;
+
+        // Deep copy the graph
+        let dup = graph_dup(&graph).unwrap();
+
+        // Verify the duplicate
+        assert_eq!(dup.n_nodes(), graph.n_nodes());
+        assert_eq!(dup.n_threads, graph.n_threads);
+
+        // Verify it's a deep copy (different nodes)
+        assert!(dup.node(0).unwrap().tensor as usize != graph.node(0).unwrap().tensor as usize);
     }
 }
