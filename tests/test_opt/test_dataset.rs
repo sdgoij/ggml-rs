@@ -656,3 +656,201 @@ fn test_dataset_full_batch() {
         }
     }
 }
+
+// ============================================================================
+// Test 11: test_dataset_shuffle_deterministic
+// Validates: shuffle with fixed seed produces reproducible results
+// ============================================================================
+
+#[test]
+fn test_dataset_shuffle_deterministic() {
+    let mut ctx = make_dataset_ctx();
+    let ne_datapoint = NE_DATAPOINT;
+    let ne_label = NE_LABEL;
+    let ndata = NDATA;
+    let ndata_shard = 4;
+
+    let mut dataset1 = TestDataset::new(&mut ctx, ne_datapoint, ne_label, ndata, ndata_shard);
+    let mut dataset2 = TestDataset::new(&mut ctx, ne_datapoint, ne_label, ndata, ndata_shard);
+
+    // Shuffle both datasets with the same seed
+    dataset1.shuffle(Some(42));
+    dataset2.shuffle(Some(42));
+
+    // Verify they have identical data
+    let data1 = get_tensor_data(&dataset1.data, (ndata * ne_datapoint) as usize);
+    let data2 = get_tensor_data(&dataset2.data, (ndata * ne_datapoint) as usize);
+    assert!(
+        almost_equal_vec(&data1, &data2, 1e-5),
+        "Deterministic shuffle should produce identical results"
+    );
+
+    // Verify they have identical labels
+    let labels1 = get_tensor_data(&dataset1.labels, (ndata * ne_label) as usize);
+    let labels2 = get_tensor_data(&dataset2.labels, (ndata * ne_label) as usize);
+    assert!(
+        almost_equal_vec(&labels1, &labels2, 1e-5),
+        "Deterministic shuffle should produce identical labels"
+    );
+}
+
+// ============================================================================
+// Test 12: test_dataset_shuffle_data_integrity
+// Validates: all data points preserved after shuffle, just reordered
+// ============================================================================
+
+#[test]
+fn test_dataset_shuffle_data_integrity() {
+    let mut ctx = make_dataset_ctx();
+    let ne_datapoint = NE_DATAPOINT;
+    let ne_label = NE_LABEL;
+    let ndata = NDATA;
+    let ndata_shard = 4;
+
+    let mut dataset = TestDataset::new(&mut ctx, ne_datapoint, ne_label, ndata, ndata_shard);
+
+    // Get original data values
+    let original_data = get_tensor_data(&dataset.data, (ndata * ne_datapoint) as usize);
+    let original_labels = get_tensor_data(&dataset.labels, (ndata * ne_label) as usize);
+
+    // Shuffle multiple times
+    dataset.shuffle(Some(123));
+    dataset.shuffle(Some(456));
+    dataset.shuffle(Some(789));
+
+    // Get shuffled data values
+    let shuffled_data = get_tensor_data(&dataset.data, (ndata * ne_datapoint) as usize);
+    let shuffled_labels = get_tensor_data(&dataset.labels, (ndata * ne_label) as usize);
+
+    // Sort both sets of values and compare
+    let mut sorted_original = original_data.clone();
+    let mut sorted_shuffled = shuffled_data.clone();
+    sorted_original.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    sorted_shuffled.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+    assert!(
+        almost_equal_vec(&sorted_original, &sorted_shuffled, 1e-5),
+        "Shuffled data should contain all original values"
+    );
+
+    // Same for labels
+    let mut sorted_orig_labels = original_labels.clone();
+    let mut sorted_shuf_labels = shuffled_labels.clone();
+    sorted_orig_labels.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    sorted_shuf_labels.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+    assert!(
+        almost_equal_vec(&sorted_orig_labels, &sorted_shuf_labels, 1e-5),
+        "Shuffled labels should contain all original values"
+    );
+}
+
+// ============================================================================
+// Test 13: test_dataset_shuffle_different_seeds
+// Validates: different seeds produce different shuffles
+// ============================================================================
+
+#[test]
+fn test_dataset_shuffle_different_seeds() {
+    let mut ctx = make_dataset_ctx();
+    let ne_datapoint = NE_DATAPOINT;
+    let ne_label = NE_LABEL;
+    let ndata = NDATA;
+    let ndata_shard = 4;
+
+    // Try multiple seed pairs to increase confidence
+    let seed_pairs = [(42, 99), (123, 456), (789, 101112), (9999, 1)];
+
+    for (seed1, seed2) in seed_pairs {
+        let mut dataset1 = TestDataset::new(&mut ctx, ne_datapoint, ne_label, ndata, ndata_shard);
+        let mut dataset2 = TestDataset::new(&mut ctx, ne_datapoint, ne_label, ndata, ndata_shard);
+
+        // Shuffle with different seeds
+        dataset1.shuffle(Some(seed1));
+        dataset2.shuffle(Some(seed2));
+
+        // Get shuffled data
+        let data1 = get_tensor_data(&dataset1.data, (ndata * ne_datapoint) as usize);
+        let data2 = get_tensor_data(&dataset2.data, (ndata * ne_datapoint) as usize);
+
+        // They should be different (with overwhelming probability)
+        let mut any_different = false;
+        for (v1, v2) in data1.iter().zip(data2.iter()) {
+            if (v1 - v2).abs() > 1e-5 {
+                any_different = true;
+                break;
+            }
+        }
+
+        if any_different {
+            // Found a pair that produces different shuffles
+            return;
+        }
+    }
+
+    // If we get here, all tested pairs produced the same shuffle (very unlikely)
+    panic!("All tested seed pairs produced identical shuffles");
+}
+
+// ============================================================================
+// Test 14: test_dataset_shuffle_preserves_shard_internal_order
+// Validates: elements within each shard maintain their relative order
+// ============================================================================
+
+#[test]
+fn test_dataset_shuffle_preserves_shard_internal_order() {
+    let mut ctx = make_dataset_ctx();
+    let ne_datapoint = NE_DATAPOINT;
+    let ne_label = NE_LABEL;
+    let ndata = 12; // 12 data points
+    let ndata_shard = 4; // 4 elements per shard => 3 shards
+
+    let mut dataset = TestDataset::new(&mut ctx, ne_datapoint, ne_label, ndata, ndata_shard);
+
+    // Record original shard contents
+    let original_data = get_tensor_data(&dataset.data, (ndata * ne_datapoint) as usize);
+    let nshards = ndata / ndata_shard;
+
+    // Store original shards
+    let mut original_shards = Vec::new();
+    for shard_idx in 0..nshards {
+        let shard_start = (shard_idx * ndata_shard * ne_datapoint) as usize;
+        let shard_end = shard_start + (ndata_shard * ne_datapoint) as usize;
+        original_shards.push(original_data[shard_start..shard_end].to_vec());
+    }
+
+    // Shuffle
+    dataset.shuffle(Some(42));
+
+    // Get shuffled data
+    let shuffled_data = get_tensor_data(&dataset.data, (ndata * ne_datapoint) as usize);
+
+    // The shuffled data should be composed of the original shards in a different order
+    // Each shard's internal element order should be preserved
+    let mut remaining_shards = original_shards.clone();
+    for i in 0..nshards {
+        let shard_start = (i * ndata_shard * ne_datapoint) as usize;
+        let shard_end = shard_start + (ndata_shard * ne_datapoint) as usize;
+        let current_shard = &shuffled_data[shard_start..shard_end];
+
+        // Find which original shard this matches
+        let found = remaining_shards.iter().position(|shard| {
+            shard.len() == current_shard.len()
+                && shard
+                    .iter()
+                    .zip(current_shard.iter())
+                    .all(|(a, b)| (a - b).abs() < 1e-5)
+        });
+
+        if let Some(pos) = found {
+            remaining_shards.remove(pos);
+        } else {
+            panic!("Shuffled shard {} does not match any original shard", i);
+        }
+    }
+
+    assert!(
+        remaining_shards.is_empty(),
+        "All original shards should be present in shuffled data"
+    );
+}

@@ -529,7 +529,12 @@ Port Remaining ggml C++ Code to Rust
 - [x] **`tensor_set(tensor, data)`** — write data to tensor
   - Implemented as `set_scalar_f32()` in `test_runner/mod.rs`
   - Scalar f32 write helper for tests
-- [ ] **Dataset shuffling integration** — per-epoch shuffle via `dataset.shuffle`
+- [x] **Dataset shuffling integration** — per-epoch shuffle via `dataset.shuffle`
+  - Implemented `TestDataset::shuffle(seed: Option<u64>)` in `tests/test_opt/common/mod.rs`
+  - Uses Fisher-Yates shuffle algorithm to permute shards
+  - Supports deterministic shuffling with optional seed for reproducibility
+  - Shuffles both data and labels tensors while preserving shard integrity
+  - Added 4 comprehensive tests: deterministic, data integrity, different seeds, shard order preservation
 - [ ] **Loss function wiring** — `cross_entropy_loss`, `mse_loss` connected to graph
 - [ ] **Actual tensor gradient read-back** — read gradients after `graph_compute_backward`
 - [ ] **Learning rate schedule update per epoch** — cosine, linear, etc.

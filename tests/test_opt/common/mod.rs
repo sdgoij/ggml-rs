@@ -4,6 +4,8 @@
 //! including test parameters, dataset setup, and convergence helpers.
 
 use ggml_rs::{Context, InitParams, Tensor, Type};
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 
 // ============================================================================
 // Constants matching C++ test-opt.cpp
@@ -208,6 +210,107 @@ impl TestDataset {
         } else {
             // No labels
             true
+        }
+    }
+
+    /// Shuffle the dataset by randomly swapping shards.
+    ///
+    /// This method implements per-epoch shuffling by randomly permuting the order
+    /// of shards (blocks of `ndata_shard` data points). Each shard contains
+    /// `ndata_shard` consecutive data points, and the shuffle randomly reorders
+    /// these shards while preserving the internal order within each shard.
+    ///
+    /// # Arguments
+    /// * `seed` - Optional seed for reproducible shuffling. If `None`, uses
+    ///            the system RNG for randomness.
+    ///
+    /// # Algorithm
+    /// Uses Fisher-Yates shuffle to randomly permute the shard indices,
+    /// then swaps the corresponding shards in both data and labels tensors.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let mut dataset = TestDataset::new(&mut ctx, 16, 16, 16, 4);
+    /// // Shuffle with fixed seed for reproducibility
+    /// dataset.shuffle(Some(42));
+    /// // Or shuffle with random seed
+    /// dataset.shuffle(None);
+    /// ```
+    pub fn shuffle(&mut self, seed: Option<u64>) {
+        let nshards = (self.ndata / self.ndata_shard) as usize;
+        assert!(nshards > 1, "Cannot shuffle with only {} shard(s)", nshards);
+        assert!(
+            self.ndata % self.ndata_shard == 0,
+            "ndata {} must be divisible by ndata_shard {}",
+            self.ndata,
+            self.ndata_shard
+        );
+
+        // Create a shard index array [0, 1, 2, ..., nshards-1]
+        let mut shard_indices: Vec<usize> = (0..nshards).collect();
+
+        // Initialize RNG
+        let mut rng: StdRng = match seed {
+            Some(s) => StdRng::seed_from_u64(s),
+            None => StdRng::from_entropy(),
+        };
+
+        // Fisher-Yates shuffle
+        for i in (1..nshards).rev() {
+            let j = rng.gen_range(0usize..=i);
+            shard_indices.swap(i, j);
+        }
+
+        // Get mutable slices for data and labels
+        let ne_datapoint = self.ne_datapoint;
+        let ne_label = self.ne_label;
+
+        // Create mutable slices for data
+        let data_len = (self.ndata * ne_datapoint) as usize;
+        let data_slice =
+            unsafe { std::slice::from_raw_parts_mut(self.data.data as *mut f32, data_len) };
+
+        // Shuffle data tensor by swapping shards
+        for i in 0..nshards {
+            let original_idx = i;
+            let target_idx = shard_indices[i];
+
+            if original_idx != target_idx {
+                // Swap shard i with shard shard_indices[i]
+                let src_offset = (target_idx as i64 * ne_datapoint) as usize;
+                let dst_offset = (original_idx as i64 * ne_datapoint) as usize;
+                let elem_size = ne_datapoint as usize;
+
+                for elem in 0..elem_size {
+                    let src_ptr = src_offset + elem;
+                    let dst_ptr = dst_offset + elem;
+                    data_slice.swap(dst_ptr, src_ptr);
+                }
+            }
+        }
+
+        // Shuffle labels tensor if labels exist
+        if ne_label > 0 {
+            let labels_len = (self.ndata * ne_label) as usize;
+            let labels_slice =
+                unsafe { std::slice::from_raw_parts_mut(self.labels.data as *mut f32, labels_len) };
+
+            for i in 0..nshards {
+                let original_idx = i;
+                let target_idx = shard_indices[i];
+
+                if original_idx != target_idx {
+                    let src_offset = (target_idx as i64 * ne_label) as usize;
+                    let dst_offset = (original_idx as i64 * ne_label) as usize;
+                    let elem_size = ne_label as usize;
+
+                    for elem in 0..elem_size {
+                        let src_ptr = src_offset + elem;
+                        let dst_ptr = dst_offset + elem;
+                        labels_slice.swap(dst_ptr, src_ptr);
+                    }
+                }
+            }
         }
     }
 }

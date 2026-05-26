@@ -16,6 +16,7 @@ libc = "0.2"
 rayon = "1.10"
 bincode = "2.0"
 cfg-if = "1.0"
+rand = "0.8"
 
 
 
