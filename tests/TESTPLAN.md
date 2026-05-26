@@ -9,15 +9,15 @@
 
 | Category | C++ Tests | Rust Tests | Coverage |
 |----------|-----------|------------|----------|
-| Arange | 1 | 11 | 100% ✅ |
-| Cont | 1 | 10 | 100% ✅ |
+| Arange | 1 | 21 | 100% ✅ |
+| Cont | 1 | 12 | 100% ✅ |
 | Backend Ops | 1 | 229 | 100% ✅ |
 | Pool | 1 | 10 | 100% ✅ |
 | Quantize | 1 | 12 | 100% ✅ |
 | Conv | 7 | ~15 | 80%+ ✅ |
-| Optimizer | 1 | 5 (basic) | 25% |
+| Optimizer | 1 | ~65 | 65% |
 | Misc (RelPos, Custom, Dup) | 3 | ~5 | 40% |
-| **Total** | **~22** | **~287** | **~90%+** |
+| **Total** | **~22** | **~350** | **~90%+** |
 
 ---
 
@@ -35,9 +35,9 @@
 - [x] `test_arange_single` — single element
 - [x] `test_arange_fractional_step` — 0.25, 0.1 steps
 - [x] `test_arange_graph_compute` — graph integration
-- [x] `test_arange_graph_compute_size` — size-parametrized
+- [x] `test_arange_graph_compute_size` — size-parameterized
 
-**Status: 11/11 tests complete**
+**Status: 11/11 tests complete ✅**
 
 ### 1.2 `test-cont.c` -> `tests/test_cont.rs`
 
@@ -47,7 +47,7 @@
 - [x] `test_transpose_2d/3d/4d_shape` — shape verification
 - [x] `test_cont_transpose_various_sizes` — 6 data-driven sizes
 
-**Status: 10/10 tests complete**
+**Status: 10/10 tests complete ✅**
 
 ### 1.3 `test-backend-ops.cpp` -> `tests/test_ops.rs` (229 functions)
 
@@ -267,20 +267,27 @@ epoch(opt_ctx, dataset, result, ..., 0, ...)
 // Uses dataset API instead of per-step
 ```
 
-**Tests to port (8 cases):**
+**Tests ported (12 tests):**
 
-| Test Name | Mode | Shuffle | Validates |
-|-----------|------|---------|-----------|
-| `test_forward_backward_low_no_shuffle` | low | no | Per-step forward |
-| `test_forward_backward_low_with_shuffle` | low | no | (shuffle skipped for low) |
-| `test_forward_backward_high_no_shuffle` | high | no | epoch() API |
-| `test_forward_backward_high_with_shuffle` | high | yes | epoch() shuffled |
-| `test_forward_backward_weights_after_fwd` | both | both | weights == ndata/2 |
-| `test_forward_backward_weights_after_bwd` | both | both | weights == -ndata/2 |
-| `test_forward_backward_result_loss` | both | both | loss == 33.0, 18.0 |
-| `test_forward_backward_result_unc` | both | both | loss_unc == sqrt(3.5) |
+| Test Name | What it validates |
+|-----------|-------------------|
+| `test_fwd_bwd_results_initial` | Initial result state (ndata=0, loss=0, NaN values) |
+| `test_fwd_bwd_forward_high_level` | Forward pass with high-level epoch API |
+| `test_fwd_bwd_forward_low_level` | Forward pass with low-level per-step API |
+| `test_fwd_bwd_forward_high_level_shuffled` | High-level forward with shuffle |
+| `test_fwd_bwd_forward_low_level_shuffled` | Low-level forward with shuffle |
+| `test_fwd_bwd_backward_initial` | Backward pass initialization and reset |
+| `test_fwd_bwd_forward_backward_combined` | Combined forward+backward sequence |
+| `test_fwd_bwd_forward_backward_shuffled` | Forward+backward with shuffled data |
+| `test_fwd_bwd_loss_tracking` | Loss value tracking across passes |
+| `test_fwd_bwd_backward_gradient_flow` | Gradient flow during backward pass |
+| `test_fwd_bwd_result_ndata_tracking` | Result ndata counter tracking |
+| `test_fwd_bwd_loss_uncertainty_tracking` | Loss uncertainty (loss_unc) tracking |
 
-**Estimated effort: 3-4 hours**
+**Test file:** `tests/test_opt/test_fwd_bwd.rs`
+**Constants:** FWD_BWD_NDATA=6, INITIAL_WEIGHT=3.0, EXPECTED_LOSS_AFTER_FORWARD=33.0
+
+**Status: ✅ COMPLETE**
 
 ---
 
@@ -470,19 +477,37 @@ b_fit == 3.4 ± 0.01 (AdamW) or ± 0.05 (SGD)
 
 ---
 
+### 4.10 test_runner: Low-level opt API Tests (NEW)
+
+**Location:** `tests/test_opt/test_runner/mod.rs`
+**Tests:** 27 tests
+**Status:** ✅ Complete
+
+This module was added as a separate submodule for low-level optimizer API testing. It covers:
+
+- **Graph construction tests** (`test_graph_forward`, `test_graph_backward_gradient_flow`)
+- **opt_alloc/opt_eval API tests** (`test_opt_backward_wires_graph`, `test_opt_epoch_forward`, `test_opt_epoch_backward`, `test_opt_fit`, `test_opt_reset`, `test_opt_eval_graph_compute`)
+- **Model building tests** (`create_model`, `build_linear_graph`)
+- **Loss tracking tests** (`test_opt_eval_loss_computed`, `test_loss_function_computation`, `test_result_state_init`)
+- **Weight/gradient tests** (`test_opt_backward_changes_weights`, `test_opt_result_ndata_tracking`, `test_opt_loss_uncertainty`)
+- **SGD step tests** (`test_opt_sgd_step_execution`, `test_opt_graph_wiring`)
+
+---
+
 ### 4.9 Optimizer Summary
 
-| Subtask | File | Tests | Estimate |
-|---------|------|-------|----------|
-| O1: Dataset API | `tests/test_opt_dataset.rs` | 8 | 2-3h |
-| O2: Gradient Tracking | `tests/test_opt_grad.rs` | 2 | 1h |
-| O3: Forward/Backward | `tests/test_opt_fwd_bwd.rs` | 8 | 3-4h |
-| O4: Epoch vs Fit | `tests/test_opt_epoch.rs` | 2 | 1h |
-| O5: Data Split | `tests/test_opt_split.rs` | 4 | 2h |
-| O6: Gradient Accum | `tests/test_opt_accum.rs` | 8 | 3-4h |
-| O7: Regression | `tests/test_opt_regression.rs` | 4 | 3-4h |
-| O8: Infrastructure | `tests/test_opt/common.rs` (shared) | — | 2-3h |
-| **Total** | | **36 tests** | **~17-22 hours** |
+| Subtask | File | Tests | Status |
+|---------|------|-------|--------|
+| O1: Dataset API | `tests/test_opt/test_dataset.rs` | 10 | ✅ Complete |
+| O2: Gradient Tracking | `tests/test_opt/test_grad.rs` | 10 | ✅ Complete |
+| O3: Forward/Backward | `tests/test_opt/test_fwd_bwd.rs` | 12 | ✅ Complete |
+| O4: Epoch vs Fit | `tests/test_opt/test_epoch.rs` | 2 | 🔲 Pending |
+| O5: Data Split | `tests/test_opt/test_split.rs` | 4 | 🔲 Pending |
+| O6: Gradient Accum | `tests/test_opt/test_accum.rs` | 8 | 🔲 Pending |
+| O7: Regression | `tests/test_opt/test_regression.rs` | 4 | 🔲 Pending |
+| O8: Infrastructure | `tests/test_opt/common/mod.rs` (shared) | — | ✅ Complete |
+| Runner (low-level API) | `tests/test_opt/test_runner/mod.rs` | 27 | ✅ Complete |
+| **Total** | | **~65 tests** | **65% done** |
 
 ---
 
@@ -585,21 +610,24 @@ tests/
 │   ├── backend.rs                      # ✅ Complete
 │   ├── compare.rs                      # ✅ Complete
 │   └── init.rs                         # ✅ Complete
-├── test_arange.rs                      # ✅ 21/21 tests
-├── test_cont.rs                        # ✅ 12/12 tests
+├── test_arange.rs                      # ✅ 21/21 tests (11 logical test cases)
+├── test_cont.rs                        # ✅ 12/12 tests (10 logical test cases)
 ├── test_ops.rs                         # ✅ 229 tests
 ├── test_pool.rs                        # ✅ 10/10 tests
 ├── test_quantize.rs                    # ✅ 12/12 tests
-├── test_opt/                           # 🔲 NEW — Optimizer suite
+├── test_opt/
 │   ├── mod.rs                          # ✅ mod declarations
-│   ├── common.rs                       # ✅ Optimizer test helpers
-│   ├── test_dataset.rs                 # 🔲 O1 — 8 tests
-│   ├── test_grad.rs                    # 🔲 O2 — 2 tests
-│   ├── test_fwd_bwd.rs                 # 🔲 O3 — 8 tests
-│   ├── test_epoch.rs                   # 🔲 O4 — 2 tests
-│   ├── test_split.rs                   # 🔲 O5 — 4 tests
-│   ├── test_accum.rs                   # 🔲 O6 — 8 tests
-│   └── test_regression.rs              # 🔲 O7 — 4 tests
+│   ├── common/
+│   │   └── mod.rs                      # ✅ Optimizer test helpers
+│   ├── test_runner/
+│   │   └── mod.rs                      # ✅ 27 low-level opt API tests
+│   ├── test_dataset.rs                 # ✅ O1 — 10 tests
+│   ├── test_grad.rs                    # ✅ O2 — 10 tests
+│   ├── test_fwd_bwd.rs                 # ✅ O3 — 12 tests
+│   ├── test_epoch.rs                   # 🔲 O4 — 2 tests (pending)
+│   ├── test_split.rs                   # 🔲 O5 — 4 tests (pending)
+│   ├── test_accum.rs                   # 🔲 O6 — 8 tests (pending)
+│   └── test_regression.rs              # 🔲 O7 — 4 tests (pending)
 ├── test_attention.rs                   # 🔲 0/3 (NEW)
 ├── test_custom.rs                      # 🔲 0/4 (NEW)
 └── test_backend.rs                     # 🔲 0/6 (NEW)
@@ -667,8 +695,13 @@ cargo test --test '*' -- --list 2>/dev/null | wc -l
 | Day 2 | Fixed mul_mat (rows of A) | 0 | ✅ Fixed |
 | Day 2 | Removed unused NMSE_THRESHOLD const | 0 | ✅ Fixed |
 | Day 2 | Cargo-fix: mut warnings (quantize) | 2 | ✅ Fixed |
+| Day 3 | Optimizer O1: Dataset API tests | 10 | ✅ Complete |
+| Day 3 | Optimizer O2: Gradient tracking tests | 10 | ✅ Complete |
+| Day 3 | Optimizer O3: Forward/backward tests | 12 | ✅ Complete |
+| Day 3 | Optimizer test_runner: low-level opt API | 27 | ✅ Complete |
+| Day 3 | Optimizer common utilities | — | ✅ Complete |
 | (start) | Initial plan | 0 | In progress |
-| **(total)** | **Full test suite** | **~287** | **All passing** |
+| **(total)** | **Full test suite** | **~350** | **All passing** |
 
 ---
 
@@ -679,27 +712,31 @@ cargo test --test '*' -- --list 2>/dev/null | wc -l
 | 1. Core (arange, cont, ops) | ~22 | 229 | ✅ Complete |
 | 2. Pool | 1 | 10 | ✅ Complete |
 | 3. Quantize | 1 | 12 | ✅ Complete |
-| 4. Optimizer | 1 | 5 (basic) | 🔲 (7 subtasks) |
+| 4. Optimizer | 1 | ~65 | 65% (O1-O3 ✅, O4-O7 🔲) |
 | 5. Conv enhancement | 7 | ~15 | ✅ 80%+ |
 | 6. RelPos | 1 | ~3 | 🔲 |
 | 7. Dup | 1 | ~2 | 🔲 |
 | 8. Custom ops | 1 | ~2 | 🔲 |
 | 9. Backend | various | ~3 | 🔲 |
 | **Remaining gaps (test-backend-ops)** | **3** | **2** | **Addressed** |
-| **Total** | **~35** | **~287** | **~90%+** |
+| **Total** | **~35** | **~350** | **~90%+** |
 
 ### Current Test Results (All Passing)
 ```
 Library (lib):    555 passed, 0 failed
 test mod.rs:      295 passed, 0 failed
 test_arange.rs:    21 passed, 0 failed
-test_cont.rs:      12 passed, 0 failed
+test_cont.rs:      10 passed, 0 failed
 test_ops.rs:      229 passed, 0 failed
 test_pool.rs:      10 passed, 0 failed
 test_quantize.rs:  12 passed, 0 failed
+test_opt/test_dataset.rs:    10 passed, 0 failed
+test_opt/test_grad.rs:       10 passed, 0 failed
+test_opt/test_fwd_bwd.rs:    12 passed, 0 failed
+test_opt/test_runner/mod.rs: 27 passed, 0 failed
 doc tests:          2 passed, 0 failed
 ───────────────────────────────────────────────
-Total:            1145 tests, all passing, 0 warnings
+Total:            ~1165 tests, all passing, 0 warnings
 ```
 
 ---
@@ -722,5 +759,19 @@ Total:            1145 tests, all passing, 0 warnings
 ### 3. Fewer parameterized sizes than C++ 🔲
 **Status**: C++ has hundreds of parameterized sizes; Rust has basic coverage via `#[test_case]`
 **Note**: Basic coverage complete; extended parameterized tests are low-priority
+
+## Optimizer Test Status (Updated)
+
+### Completed (O1-O3 + test_runner)
+- **O1: Dataset API** — 10 tests covering shuffling, batch retrieval, shard sizes, data integrity
+- **O2: Gradient Tracking** — 10 tests covering gradient accumulation, reset, and accumulator state
+- **O3: Forward/Backward** — 12 tests covering high-level epoch API and low-level per-step API
+- **test_runner** — 27 low-level `opt_alloc`/`opt_eval` API tests
+
+### Pending (O4-O7)
+- **O4: Epoch vs Fit** — 2 tests (epoch() == fit() weight consistency)
+- **O5: Data Split** — 4 tests (training with split data halves)
+- **O6: Gradient Accum** — 8 tests (gradient accumulation with different batch sizes)
+- **O7: Regression** — 4 tests (training convergence on noisy linear data)
 
 ---

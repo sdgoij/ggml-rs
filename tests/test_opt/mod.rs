@@ -11,11 +11,14 @@
 
 pub mod common;
 pub mod test_dataset;
+pub mod test_fwd_bwd;
 pub mod test_grad;
 
 // Future subtask modules (to be implemented in subsequent sprints)
 // pub mod test_accum;
 // pub mod test_epoch;
-// pub mod test_fwd_bwd;
 // pub mod test_regression;
 // pub mod test_split;
+
+/// TDD cycle 1: Low-level opt_alloc / opt_eval API
+pub mod test_runner;
