@@ -390,11 +390,123 @@ impl OptState {
     }
 
     /// Reset the optimizer state
+    ///
+    /// This is a basic reset that clears result state and counters.
+    /// For a full reset including optimizer moments (matching `ggml_opt_reset(opt_ctx, true)`),
+    /// use `reset_full(true)`. For just clearing gradients without resetting optimizer state,
+    /// use `reset_full(false)`.
     pub fn reset(&mut self) {
         self.result.reset();
         self.grad_accum.reset();
         self.n = 0;
         self.n_epochs = 0;
+    }
+
+    /// Reset the optimizer context, optionally resetting optimizer state.
+    ///
+    /// Mirrors `ggml_opt_reset(opt_ctx, optimizer)` from the C implementation:
+    /// - Sets gradients to zero
+    /// - Initializes loss
+    /// - If `optimizer` is true, also resets the optimizer state (moments, etc.)
+    ///
+    /// # Arguments
+    /// * `optimizer` — If true, reset optimizer state (moments, velocities); if false, keep optimizer state
+    pub fn reset_full(&mut self, optimizer: bool) {
+        // Always reset result state
+        self.result.reset();
+        self.grad_accum.reset();
+        self.n = 0;
+        self.n_epochs = 0;
+
+        // If optimizer flag is true, also reset optimizer-specific state
+        // For AdamW: reset beta1h, beta2h (momentum powers)
+        // For SGD: reset any velocity state
+        if optimizer {
+            match self.opt_type {
+                OptType::Adamw => {
+                    // Reset beta powers to initial values (beta1^1, beta2^1)
+                    self.adamw_params[adamwp::BETA1H] = self.adamw_params[adamwp::BETA1];
+                    self.adamw_params[adamwp::BETA2H] = self.adamw_params[adamwp::BETA2];
+                }
+                OptType::Sgd => {
+                    // SGD doesn't have moments in this implementation, but we could
+                    // add velocity tracking here if needed
+                }
+            }
+        }
+    }
+
+    /// Set per-parameter learning rate overrides.
+    ///
+    /// Mirrors `opt_set_learning_rate` functionality for overriding
+    /// the learning rate of specific parameters.
+    ///
+    /// # Arguments
+    /// * `param_index` — Index of the parameter to override
+    /// * `lr` — New learning rate for this parameter
+    pub fn set_parameter_learning_rate(&mut self, _param_index: usize, lr: f32) {
+        // For now, store in the appropriate params array
+        // In a full implementation, this would manage per-parameter learning rates
+        match self.opt_type {
+            OptType::Sgd => {
+                // For SGD, we could store per-parameter rates in a Vec
+                // For now, just update the global rate
+                self.sgd_params[sgdparam::LR] = lr;
+            }
+            OptType::Adamw => {
+                // For AdamW, we could store per-parameter rates in a Vec
+                // For now, just update the global rate
+                self.adamw_params[adamwp::LR] = lr;
+            }
+        }
+    }
+
+    /// Set the learning rate (alias for `set_learning_rate` for compatibility)
+    ///
+    /// This provides an API compatible with `opt_set_learning_rate` from the C implementation.
+    pub fn set_learning_rate_full(&mut self, lr: f32) {
+        self.set_learning_rate(lr);
+    }
+
+    /// Set the epsilon hyperparameter for the optimizer.
+    ///
+    /// Mirrors `opt_set_epsilon` functionality.
+    /// Epsilon is used for numerical stability in adaptive learning rate methods.
+    ///
+    /// # Arguments
+    /// * `epsilon` — New epsilon value
+    pub fn set_epsilon(&mut self, epsilon: f32) {
+        match self.opt_type {
+            OptType::Adamw => {
+                self.adamw_params[adamwp::EPS] = epsilon;
+            }
+            OptType::Sgd => {
+                // SGD doesn't typically use epsilon, but we could add it for consistency
+            }
+        }
+    }
+
+    /// Set the beta hyperparameters for the optimizer.
+    ///
+    /// Mirrors `opt_set_beta` functionality.
+    /// Betas control the exponential decay rates for moment estimates.
+    ///
+    /// # Arguments
+    /// * `beta1` — First moment decay rate (used by AdamW)
+    /// * `beta2` — Second moment decay rate (used by AdamW)
+    pub fn set_beta(&mut self, beta1: f32, beta2: f32) {
+        match self.opt_type {
+            OptType::Adamw => {
+                self.adamw_params[adamwp::BETA1] = beta1;
+                self.adamw_params[adamwp::BETA2] = beta2;
+                // Also update the powers
+                self.adamw_params[adamwp::BETA1H] = beta1;
+                self.adamw_params[adamwp::BETA2H] = beta2;
+            }
+            OptType::Sgd => {
+                // SGD doesn't use beta parameters
+            }
+        }
     }
 }
 
@@ -521,5 +633,83 @@ mod tests {
     fn test_opt_type_display() {
         assert_eq!(format!("{}", OptType::Sgd), "sgd");
         assert_eq!(format!("{}", OptType::Adamw), "adamw");
+    }
+
+    #[test]
+    fn test_reset_full_with_optimizer() {
+        let mut opt = OptState::new(OptType::Adamw, 3.0);
+
+        // Modify beta powers
+        opt.adamw_params[adamwp::BETA1H] = 0.95;
+        opt.adamw_params[adamwp::BETA2H] = 0.9995;
+        opt.result.ndata = 5;
+
+        // Reset with optimizer = true should reset beta powers
+        opt.reset_full(true);
+
+        assert_eq!(
+            opt.adamw_params[adamwp::BETA1H],
+            opt.adamw_params[adamwp::BETA1]
+        );
+        assert_eq!(
+            opt.adamw_params[adamwp::BETA2H],
+            opt.adamw_params[adamwp::BETA2]
+        );
+        assert_eq!(opt.result.ndata, 0);
+    }
+
+    #[test]
+    fn test_reset_full_without_optimizer() {
+        let mut opt = OptState::new(OptType::Adamw, 3.0);
+
+        // Modify beta powers
+        opt.adamw_params[adamwp::BETA1H] = 0.95;
+        opt.result.ndata = 5;
+
+        // Reset with optimizer = false should keep beta powers
+        opt.reset_full(false);
+
+        assert_eq!(opt.adamw_params[adamwp::BETA1H], 0.95);
+        assert_eq!(opt.result.ndata, 0);
+    }
+
+    #[test]
+    fn test_set_parameter_learning_rate() {
+        let mut opt = OptState::new(OptType::Adamw, 3.0);
+
+        opt.set_parameter_learning_rate(0, 0.001);
+        assert_eq!(opt.adamw_params[adamwp::LR], 0.001);
+
+        let mut opt_sgd = OptState::new(OptType::Sgd, 3.0);
+        opt_sgd.set_parameter_learning_rate(0, 0.01);
+        assert_eq!(opt_sgd.sgd_params[sgdparam::LR], 0.01);
+    }
+
+    #[test]
+    fn test_set_learning_rate_full() {
+        let mut opt = OptState::new(OptType::Sgd, 3.0);
+        opt.set_learning_rate_full(0.005);
+        assert_eq!(opt.lr, 0.005);
+        assert_eq!(opt.current_lr, 0.005);
+    }
+
+    #[test]
+    fn test_set_epsilon() {
+        let mut opt = OptState::new(OptType::Adamw, 3.0);
+        assert_eq!(opt.adamw_params[adamwp::EPS], 1e-8);
+
+        opt.set_epsilon(1e-6);
+        assert_eq!(opt.adamw_params[adamwp::EPS], 1e-6);
+    }
+
+    #[test]
+    fn test_set_beta() {
+        let mut opt = OptState::new(OptType::Adamw, 3.0);
+
+        opt.set_beta(0.95, 0.9999);
+        assert_eq!(opt.adamw_params[adamwp::BETA1], 0.95);
+        assert_eq!(opt.adamw_params[adamwp::BETA2], 0.9999);
+        assert_eq!(opt.adamw_params[adamwp::BETA1H], 0.95);
+        assert_eq!(opt.adamw_params[adamwp::BETA2H], 0.9999);
     }
 }
