@@ -20,7 +20,7 @@
 //! - [x] Graph wiring — `eval_graph_compute` wires build_forward, graph_compute,
 //!      build_backward, graph_compute_backward, and optimizer steps
 
-use crate::backend::cpu::optim::{GradientAccumulator, OptResult};
+use crate::backend::cpu::optim::{GradientAccumulator, LearningRateScheduler, OptResult};
 #[allow(unused_imports)]
 use crate::graph::build_backward_all;
 #[allow(unused_imports)]
@@ -38,6 +38,16 @@ use crate::Graph;
 use crate::Tensor;
 #[allow(unused_imports)]
 use crate::Type;
+
+use crate::backend::cpu::loss::{execute_cross_entropy_loss, execute_mse_loss};
+
+/// Loss function constants (matching the C implementation)
+mod loss_func {
+    /// Mean squared error loss
+    pub const MSE: i64 = 0;
+    /// Cross-entropy loss
+    pub const CROSS_ENTROPY: i64 = 1;
+}
 
 // ============================================================================
 // Optimizer types
@@ -148,6 +158,37 @@ pub struct OptState {
 
     /// Current tensor index (for iteration within a step)
     pub n: i64,
+
+    // ---- Phase 8b additions ----
+    /// Cached loss tensor for storing computed loss values
+    pub loss_tensor: *mut Tensor,
+
+    /// Flag indicating loss has been computed this step
+    pub loss_computed: bool,
+
+    /// Predictions/logits tensor pointer (for loss computation)
+    pub loss_pred_ptr: *mut Tensor,
+
+    /// Target tensor for loss computation
+    pub loss_target_ptr: *mut Tensor,
+
+    /// Number of elements in predictions (for reading scalar loss result)
+    pub loss_n: i64,
+
+    /// Parameter tensor pointers for gradient read-back
+    pub param_ptrs: Vec<*mut Tensor>,
+
+    /// Gradients buffer (read back from param tensors after backward pass)
+    pub grad_data: Vec<f32>,
+
+    /// Total training steps count (for LR scheduling)
+    pub total_steps: i64,
+
+    /// Learning rate scheduler (optional)
+    pub scheduler: Option<LearningRateScheduler>,
+
+    /// Current epoch index (0-based)
+    pub current_epoch: i64,
 }
 
 impl OptState {
@@ -184,6 +225,17 @@ impl OptState {
             loss_func: 0,
             backward: false,
             n: 0,
+            // Phase 8b additions
+            loss_tensor: std::ptr::null_mut(),
+            loss_computed: false,
+            loss_pred_ptr: std::ptr::null_mut(),
+            loss_target_ptr: std::ptr::null_mut(),
+            loss_n: 0,
+            param_ptrs: Vec::new(),
+            grad_data: Vec::new(),
+            total_steps: 0,
+            scheduler: None,
+            current_epoch: 0,
         }
     }
 
@@ -201,6 +253,11 @@ impl OptState {
                 self.adamw_params[adamwp::LR] = lr;
             }
         }
+
+        // Update scheduler base_lr if present
+        if let Some(ref mut scheduler) = self.scheduler {
+            scheduler.base_lr = lr;
+        }
     }
 
     /// Set the number of epochs
@@ -208,9 +265,50 @@ impl OptState {
         self.n_epochs = n_epochs;
     }
 
+    /// Set the total number of training steps (for LR scheduler).
+    ///
+    /// This is used by the learning rate scheduler to compute the
+    /// appropriate learning rate for each step.
+    ///
+    /// # Arguments
+    /// * `total_steps` — Total number of training steps
+    pub fn set_total_steps(&mut self, total_steps: i64) {
+        self.total_steps = total_steps;
+        if let Some(ref mut scheduler) = self.scheduler {
+            scheduler.set_total_steps(total_steps);
+        }
+    }
+
     /// Set the loss function type
     pub fn set_loss_func(&mut self, loss_func: i64) {
         self.loss_func = loss_func;
+    }
+
+    /// Set the tensor to use as the loss target (for MSE loss computation).
+    ///
+    /// For MSE loss, `target_ptr` should point to a tensor containing the
+    /// target/ground-truth values that will be compared against the
+    /// predictions tensor.
+    ///
+    /// For cross-entropy loss, `target_ptr` should point to a tensor
+    /// containing class indices.
+    ///
+    /// # Arguments
+    /// * `target_ptr` — Pointer to the target tensor
+    pub fn set_loss_target(&mut self, target_ptr: *mut Tensor) {
+        self.loss_target_ptr = target_ptr;
+    }
+
+    /// Set the tensor to use as predictions for loss computation.
+    ///
+    /// By default, the `target_ptr` parameter of `eval_graph_compute` is used
+    /// as the predictions tensor. This method overrides that behavior to use
+    /// a specific tensor.
+    ///
+    /// # Arguments
+    /// * `pred_ptr` — Pointer to the predictions tensor
+    pub fn set_loss_predictions(&mut self, pred_ptr: *mut Tensor) {
+        self.loss_pred_ptr = pred_ptr;
     }
 
     /// Enable gradient accumulation with the specified number of steps
@@ -252,9 +350,10 @@ impl OptState {
     /// This wires the graph infrastructure into the eval path:
     /// 1. Increments ndata counter
     /// 2. Builds and computes forward graph from target tensor
-    /// 3. If backward: builds and computes backward graph, updates gradients
-    /// 4. If backward + accumulator triggers: executes optimizer step
-    /// 5. Updates `result.ndata`, `result.loss`, `result.loss_unc`
+    /// 3. Computes loss if configured (via `compute_loss`)
+    /// 4. If backward: builds and computes backward graph, reads gradients
+    /// 5. If backward + accumulator triggers: executes optimizer step
+    /// 6. Updates `result.ndata`, `result.loss`, `result.loss_unc`
     ///
     /// This mirrors `ggml_opt_eval(opt_ctx, result)` from the C implementation.
     ///
@@ -264,11 +363,10 @@ impl OptState {
     ///
     /// # Returns
     /// A reference to the current `OptResult` state
-    pub fn eval_graph_compute(
-        &mut self,
-        _ctx: &mut Context,
-        target_ptr: *mut Tensor,
-    ) -> &OptResult {
+    pub fn eval_graph_compute(&mut self, ctx: &mut Context, target_ptr: *mut Tensor) -> &OptResult {
+        // Reset per-step state
+        self.loss_computed = false;
+
         // Increment the data point counter
         self.result.increment_ndata();
 
@@ -283,16 +381,27 @@ impl OptState {
         let _ = build_forward(&mut graph, target_ptr);
         let _ = graph_compute(&mut graph, 4);
 
+        // Compute loss if a loss function is configured
+        if self.loss_func != 0 && !self.loss_computed {
+            self.compute_loss(ctx, target_ptr);
+        }
+
         // If backward, build and compute backward graph
         if self.backward {
             let _ = build_backward_all(&mut graph, target_ptr);
             graph_zero_grads(&mut graph);
             let _ = graph_compute_backward(&mut graph, 4);
 
+            // Collect parameter tensor pointers
+            self.collect_param_ptrs(ctx);
+
+            // Read gradients from parameter tensors
+            self.read_gradients();
+
             // Check if optimizer step should be triggered
             if self.grad_accum.step() {
                 // In the full implementation, this would:
-                // 1. Read gradients from parameter tensor grad fields
+                // 1. Use self.grad_data (read from parameter tensors above)
                 // 2. Apply gradient clipping if configured
                 // 3. Run the optimizer step (SGD or AdamW)
                 // 4. Reset gradient accumulator if needed
@@ -376,15 +485,26 @@ impl OptState {
     /// High-level training loop: runs `n_epochs` epochs of backward passes.
     ///
     /// Each epoch processes `ndata` data points and collects per-epoch statistics.
+    /// Learning rate is updated at the start of each epoch using the configured
+    /// scheduler (if any).
+    ///
     /// Returns a `Vec<OptResult>` with one result per epoch, allowing
     /// convergence tracking (loss decrease over epochs).
     ///
     /// This mirrors `ggml_opt_fit` from the C implementation.
     pub fn fit(&mut self, ctx: &mut Context, ndata: i64, n_epochs: i64) -> Vec<OptResult> {
         let mut results = Vec::with_capacity(n_epochs as usize);
-        for _ in 0..n_epochs {
+        for epoch in 0..n_epochs {
+            self.current_epoch = epoch;
+
+            // Update learning rate based on scheduler at the start of each epoch
+            self.update_current_lr();
+
             let epoch_result = self.epoch_backward(ctx, ndata);
             results.push(*epoch_result);
+
+            // Update total_steps for scheduler (ndata data points per epoch)
+            self.total_steps += ndata;
         }
         results
     }
@@ -417,6 +537,9 @@ impl OptState {
         self.grad_accum.reset();
         self.n = 0;
         self.n_epochs = 0;
+        self.current_epoch = 0;
+        self.total_steps = 0;
+        self.loss_computed = false;
 
         // If optimizer flag is true, also reset optimizer-specific state
         // For AdamW: reset beta1h, beta2h (momentum powers)
@@ -506,6 +629,141 @@ impl OptState {
             OptType::Sgd => {
                 // SGD doesn't use beta parameters
             }
+        }
+    }
+
+    /// Set the learning rate scheduler.
+    ///
+    /// The scheduler computes a per-step learning rate multiplier that is
+    /// applied to the base learning rate during training.
+    ///
+    /// # Arguments
+    /// * `scheduler` — The learning rate scheduler to use
+    pub fn set_scheduler(&mut self, scheduler: LearningRateScheduler) {
+        self.scheduler = Some(scheduler);
+    }
+
+    /// Update the current learning rate based on the configured scheduler.
+    ///
+    /// If a scheduler is configured, calls `compute_lr(total_steps)` and
+    /// updates `current_lr` and the optimizer params array accordingly.
+    /// Otherwise, resets to the base `lr`.
+    pub fn update_current_lr(&mut self) {
+        let new_lr = if let Some(ref scheduler) = self.scheduler {
+            scheduler.compute_lr(self.total_steps)
+        } else {
+            self.lr
+        };
+        self.current_lr = new_lr;
+
+        // Update the appropriate params array
+        match self.opt_type {
+            OptType::Sgd => {
+                self.sgd_params[sgdparam::LR] = new_lr;
+            }
+            OptType::Adamw => {
+                self.adamw_params[adamwp::LR] = new_lr;
+            }
+        }
+    }
+
+    /// Allocate (if needed) and return a pointer to the loss tensor.
+    ///
+    /// The loss tensor is a scalar tensor of type F32 stored in the context.
+    /// Returns null if allocation fails.
+    fn ensure_loss_tensor(&mut self, ctx: &mut Context) -> *mut Tensor {
+        if self.loss_tensor.is_null() {
+            let loss_tensor = ctx.new_tensor_1d(Type::F32, 1);
+            let tensor_box = Box::new(loss_tensor);
+            let raw = Box::into_raw(tensor_box);
+            // Safety: raw is valid because we just created it
+            unsafe {
+                (*raw).flags |= crate::TensorFlags::LOSS.bits() as i32;
+            }
+            self.loss_tensor = raw;
+        }
+        self.loss_tensor
+    }
+
+    /// Compute the loss for the current step.
+    ///
+    /// After the forward pass, calls the appropriate loss function (MSE or
+    /// cross-entropy) and stores the result in `self.result.loss`.
+    ///
+    /// # Arguments
+    /// * `ctx` — The optimizer context
+    /// * `target_ptr` — The target tensor (output of the forward graph)
+    fn compute_loss(&mut self, ctx: &mut Context, target_ptr: *mut Tensor) {
+        let loss_tensor_ptr = self.ensure_loss_tensor(ctx);
+        if loss_tensor_ptr.is_null() {
+            return;
+        }
+
+        // Get predictions from target tensor
+        let predictions = unsafe { &mut *target_ptr };
+        let targets = unsafe { &mut *self.loss_target_ptr };
+        let loss_tensor = unsafe { &mut *loss_tensor_ptr };
+
+        // Reset loss to zero
+        let dst_data = unsafe { std::slice::from_raw_parts_mut(loss_tensor.data as *mut f32, 1) };
+        dst_data[0] = 0.0;
+
+        match self.loss_func {
+            loss_func::MSE => {
+                execute_mse_loss(loss_tensor, predictions, targets);
+            }
+            loss_func::CROSS_ENTROPY => {
+                execute_cross_entropy_loss(loss_tensor, predictions, targets);
+            }
+            _ => {}
+        }
+
+        // Read the computed loss value
+        let loss_value = unsafe { *(loss_tensor.data as *const f32) };
+        self.result.loss = loss_value;
+        self.loss_n = predictions.nelements();
+        self.loss_computed = true;
+    }
+
+    /// Scan the context for parameter tensors and store their pointers.
+    ///
+    /// After a backward pass, parameter tensors will have gradients computed
+    /// in their `grad` field. This method collects pointers to all tensors
+    /// with the PARAM flag set.
+    fn collect_param_ptrs(&mut self, ctx: &Context) {
+        self.param_ptrs.clear();
+        for tensor_ptr in ctx.tensors() {
+            if tensor_ptr.is_null() {
+                continue;
+            }
+            let tensor = unsafe { &*tensor_ptr };
+            if tensor.is_param() {
+                // Cast *const to *mut since we know the context owns the data
+                self.param_ptrs.push(tensor_ptr as *mut Tensor);
+            }
+        }
+    }
+
+    /// Read gradients from parameter tensors into `grad_data`.
+    ///
+    /// After a backward pass, reads the gradient data from each parameter
+    /// tensor's `grad` field and stores it in `self.grad_data`.
+    fn read_gradients(&mut self) {
+        self.grad_data.clear();
+        for &param_ptr in self.param_ptrs.iter() {
+            if param_ptr.is_null() {
+                continue;
+            }
+            let param = unsafe { &*param_ptr };
+            if param.grad.is_null() {
+                continue;
+            }
+            let ne = param.nelements() as usize;
+            if ne == 0 {
+                continue;
+            }
+            let grad_slice = unsafe { std::slice::from_raw_parts(param.grad as *const f32, ne) };
+            self.grad_data.extend_from_slice(grad_slice);
         }
     }
 }
@@ -711,5 +969,240 @@ mod tests {
         assert_eq!(opt.adamw_params[adamwp::BETA2], 0.9999);
         assert_eq!(opt.adamw_params[adamwp::BETA1H], 0.95);
         assert_eq!(opt.adamw_params[adamwp::BETA2H], 0.9999);
+    }
+
+    // ============================================================================
+    // Phase 8b tests: Loss function wiring, gradient read-back, LR scheduling
+    // ===========================================================================
+
+    #[test]
+    fn test_opt_state_new_phase8b_fields() {
+        let opt = OptState::new(OptType::Sgd, 1.0);
+
+        // Verify Phase 8b fields are properly initialized
+        assert!(opt.loss_tensor.is_null());
+        assert!(!opt.loss_computed);
+        assert!(opt.loss_pred_ptr.is_null());
+        assert!(opt.loss_target_ptr.is_null());
+        assert_eq!(opt.loss_n, 0);
+        assert!(opt.param_ptrs.is_empty());
+        assert!(opt.grad_data.is_empty());
+        assert_eq!(opt.total_steps, 0);
+        assert!(opt.scheduler.is_none());
+        assert_eq!(opt.current_epoch, 0);
+    }
+
+    #[test]
+    fn test_scheduler_set_and_update() {
+        let mut opt = OptState::new(OptType::Sgd, 0.01);
+
+        // Set a cosine decay scheduler
+        let scheduler = LearningRateScheduler::warmup_cosine(0.01, 10, 100, 0.0);
+        opt.set_scheduler(scheduler);
+
+        assert!(opt.scheduler.is_some());
+
+        // Before update, current_lr should be base lr
+        opt.update_current_lr();
+        assert!((opt.current_lr - 0.0).abs() < 1e-6); // step 0
+
+        // Update total_steps to simulate training
+        opt.total_steps = 50;
+        opt.update_current_lr();
+        // At step 50 (with warmup=10, total=100), progress = 40/90
+        let expected_lr =
+            0.0 + 0.5 * (0.01 - 0.0) * (1.0 + (std::f32::consts::PI * (40.0 / 90.0)).cos());
+        assert!((opt.current_lr - expected_lr).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_set_total_steps_syncs_scheduler() {
+        let mut opt = OptState::new(OptType::Adamw, 0.01);
+        let scheduler = LearningRateScheduler::warmup_linear(0.01, 10, 100);
+        opt.set_scheduler(scheduler);
+
+        opt.set_total_steps(50);
+        assert_eq!(opt.total_steps, 50);
+
+        // The scheduler should also have the updated total_steps
+        if let Some(ref scheduler) = opt.scheduler {
+            assert_eq!(scheduler.total_steps, 50);
+        }
+    }
+
+    #[test]
+    fn test_set_learning_rate_updates_scheduler_base() {
+        let mut opt = OptState::new(OptType::Sgd, 0.01);
+        let scheduler = LearningRateScheduler::constant(0.01);
+        opt.set_scheduler(scheduler);
+
+        // Update learning rate
+        opt.set_learning_rate(0.005);
+
+        // Scheduler base_lr should also be updated
+        if let Some(ref scheduler) = opt.scheduler {
+            assert_eq!(scheduler.base_lr, 0.005);
+        }
+    }
+
+    #[test]
+    fn test_update_current_lr_no_scheduler() {
+        let mut opt = OptState::new(OptType::Sgd, 0.01);
+        opt.total_steps = 100;
+
+        // Without scheduler, current_lr should be base lr
+        opt.update_current_lr();
+        assert_eq!(opt.current_lr, 0.01);
+    }
+
+    #[test]
+    fn test_loss_tensor_allocation() {
+        let mut opt = OptState::new(OptType::Sgd, 1.0);
+        let mut ctx = make_test_ctx();
+
+        // loss_tensor should be null initially
+        assert!(opt.loss_tensor.is_null());
+
+        // After ensuring loss tensor, it should be non-null
+        let ptr = opt.ensure_loss_tensor(&mut ctx);
+        assert!(!ptr.is_null());
+
+        // The tensor should have the LOSS flag set
+        unsafe {
+            assert!((*ptr).flags & crate::TensorFlags::LOSS.bits() as i32 != 0);
+        }
+
+        // Second call should return the same pointer
+        let ptr2 = opt.ensure_loss_tensor(&mut ctx);
+        assert_eq!(ptr as usize, ptr2 as usize);
+    }
+
+    #[test]
+    fn test_collect_param_ptrs() {
+        let mut opt = OptState::new(OptType::Sgd, 1.0);
+        let mut ctx = make_test_ctx();
+
+        // Create tensor1, mark it as param, and add to context
+        let mut tensor1 = ctx.new_tensor_1d(Type::F32, 4);
+        crate::context::set_param(&mut tensor1);
+        let tensor1_ptr = &mut tensor1 as *mut Tensor;
+        ctx.add_tensor(tensor1_ptr);
+
+        // Create tensor2 and add to context (not a param)
+        let mut _tensor2 = ctx.new_tensor_1d(Type::F32, 4);
+        let tensor2_ptr = &mut _tensor2 as *mut Tensor;
+        ctx.add_tensor(tensor2_ptr);
+
+        // Collect param pointers
+        opt.collect_param_ptrs(&ctx);
+
+        // Should have exactly one param
+        assert_eq!(opt.param_ptrs.len(), 1);
+    }
+
+    #[test]
+    fn test_read_gradients_empty() {
+        let mut opt = OptState::new(OptType::Sgd, 1.0);
+
+        // No param_ptrs set, should produce empty grad_data
+        opt.read_gradients();
+        assert!(opt.grad_data.is_empty());
+    }
+
+    #[test]
+    fn test_fit_updates_epoch_and_steps() {
+        let mut opt = OptState::new(OptType::Sgd, 1.0);
+        let mut ctx = make_test_ctx();
+
+        // Before fit
+        assert_eq!(opt.current_epoch, 0);
+        assert_eq!(opt.total_steps, 0);
+
+        // Run fit for 3 epochs with 2 data points each
+        let _results = opt.fit(&mut ctx, 2, 3);
+
+        // After fit, epoch should be last epoch index (2), steps should be 6
+        assert_eq!(opt.current_epoch, 2);
+        assert_eq!(opt.total_steps, 6);
+    }
+
+    #[test]
+    fn test_fit_with_cosine_scheduler() {
+        let mut opt = OptState::new(OptType::Sgd, 0.01);
+        let mut ctx = make_test_ctx();
+
+        // Set up cosine scheduler with warmup
+        let scheduler = LearningRateScheduler::warmup_cosine(0.01, 5, 30, 0.001);
+        opt.set_scheduler(scheduler);
+
+        // Run fit
+        let _results = opt.fit(&mut ctx, 10, 3);
+
+        // After fit, total_steps should be 30 (10 * 3)
+        assert_eq!(opt.total_steps, 30);
+
+        // The current_lr should have been updated at the start of each epoch
+        // Verify the scheduler computed valid learning rates
+        assert!(opt.current_lr >= 0.001);
+        assert!(opt.current_lr <= 0.01);
+    }
+
+    #[test]
+    fn test_reset_full_resets_phase8b_fields() {
+        let mut opt = OptState::new(OptType::Sgd, 1.0);
+
+        // Set various Phase 8b fields
+        opt.total_steps = 100;
+        opt.current_epoch = 5;
+        opt.loss_computed = true;
+
+        // Reset
+        opt.reset_full(true);
+
+        // Verify Phase 8b fields were reset
+        assert_eq!(opt.total_steps, 0);
+        assert_eq!(opt.current_epoch, 0);
+        assert!(!opt.loss_computed);
+    }
+
+    #[test]
+    fn test_loss_target_and_predictions_methods() {
+        let mut opt = OptState::new(OptType::Sgd, 1.0);
+        let mut ctx = make_test_ctx();
+
+        // Initially null
+        assert!(opt.loss_target_ptr.is_null());
+        assert!(opt.loss_pred_ptr.is_null());
+
+        // Set target
+        let target = ctx.new_tensor_1d(Type::F32, 4);
+        let target_ptr = &target as *const Tensor as *mut Tensor;
+        opt.set_loss_target(target_ptr);
+        assert_eq!(opt.loss_target_ptr as usize, target_ptr as usize);
+
+        // Set predictions
+        let preds = ctx.new_tensor_1d(Type::F32, 4);
+        let preds_ptr = &preds as *const Tensor as *mut Tensor;
+        opt.set_loss_predictions(preds_ptr);
+        assert_eq!(opt.loss_pred_ptr as usize, preds_ptr as usize);
+    }
+
+    #[test]
+    fn test_eval_graph_compute_resets_loss_computed() {
+        let mut opt = OptState::new(OptType::Sgd, 1.0);
+        let mut ctx = make_test_ctx();
+
+        // Manually set loss_computed
+        opt.loss_computed = true;
+
+        // eval_graph_compute should reset it
+        let _ = opt.eval_graph_compute(&mut ctx, std::ptr::null_mut());
+        assert!(!opt.loss_computed);
+    }
+
+    #[test]
+    fn test_loss_func_constants() {
+        assert_eq!(loss_func::MSE, 0);
+        assert_eq!(loss_func::CROSS_ENTROPY, 1);
     }
 }

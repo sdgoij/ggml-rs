@@ -319,6 +319,21 @@ impl Context {
         self.used_bytes
     }
 
+    /// Get the tensor count
+    pub fn tensor_count(&self) -> usize {
+        self.tensors.len()
+    }
+
+    /// Iterate over all tensors in the context
+    pub fn tensors(&self) -> impl Iterator<Item = *const Tensor> + '_ {
+        self.tensors.iter().map(|&t| t as *const Tensor)
+    }
+
+    /// Iterate over all mutable tensor pointers in the context
+    pub fn tensors_mut(&mut self) -> impl Iterator<Item = *mut Tensor> + '_ {
+        self.tensors.iter().map(|&t| t as *mut Tensor)
+    }
+
     /// Get the total buffer size
     pub fn mem_size(&self) -> usize {
         self.params.mem_size

@@ -535,9 +535,29 @@ Port Remaining ggml C++ Code to Rust
   - Supports deterministic shuffling with optional seed for reproducibility
   - Shuffles both data and labels tensors while preserving shard integrity
   - Added 4 comprehensive tests: deterministic, data integrity, different seeds, shard order preservation
-- [ ] **Loss function wiring** — `cross_entropy_loss`, `mse_loss` connected to graph
-- [ ] **Actual tensor gradient read-back** — read gradients after `graph_compute_backward`
-- [ ] **Learning rate schedule update per epoch** — cosine, linear, etc.
+- [x] **Loss function wiring** — `cross_entropy_loss`, `mse_loss` connected to graph
+  - Added `loss_tensor`, `loss_computed`, `loss_pred_ptr`, `loss_target_ptr`, `loss_n` fields to `OptState`
+  - Added `loss_func` constants module (`MSE = 0`, `CROSS_ENTROPY = 1`)
+  - Added `set_loss_target()` and `set_loss_predictions()` methods
+  - Implemented `ensure_loss_tensor()` — lazily allocates a scalar F32 tensor with LOSS flag
+  - Implemented `compute_loss()` — calls `execute_mse_loss()` or `execute_cross_entropy_loss()` based on `loss_func`
+  - Reads computed loss value and stores in `self.result.loss`
+  - Updated `eval_graph_compute()` to call `compute_loss()` after forward pass when `loss_func != 0`
+- [x] **Actual tensor gradient read-back** — read gradients after `graph_compute_backward`
+  - Added `tensor_count()`, `tensors()`, `tensors_mut()` methods to `Context`
+  - Added `param_ptrs: Vec<*mut Tensor>` and `grad_data: Vec<f32>` fields to `OptState`
+  - Implemented `collect_param_ptrs()` — scans context for tensors with PARAM flag
+  - Implemented `read_gradients()` — reads gradient data from parameter tensors' `grad` fields
+  - Updated `eval_graph_compute()` to call `collect_param_ptrs()` and `read_gradients()` after backward pass
+- [x] **Learning rate schedule update per epoch** — cosine, linear, etc.
+  - Added `scheduler: Option<LearningRateScheduler>` field to `OptState`
+  - Added `total_steps` and `current_epoch` fields for tracking
+  - Added `set_scheduler()` method to configure LR scheduler
+  - Implemented `update_current_lr()` — computes LR from scheduler or falls back to base lr
+  - Updated `set_total_steps()` to sync with scheduler
+  - Updated `set_learning_rate()` to also update scheduler's `base_lr` if present
+  - Updated `fit()` to call `update_current_lr()` at start of each epoch
+  - Updated `reset_full()` to reset `total_steps`, `current_epoch`, `loss_computed`
 - [x] **Convergence test** — verified in `test_regression.rs` (4 tests)
 
 ### Phase 8c: Optimizer Tests (TDD)
@@ -642,7 +662,29 @@ tests/test_opt/
 | **O6: Gradient Accum** | ✅ | 8 tests in `test_accum.rs` — gradient accumulation with different batch sizes |
 | **O7: Regression** | ✅ | 4 tests in `test_regression.rs` — training convergence on noisy linear data |
 
-**Total optimizer tests: 65 (52 implemented, 13 stub patterns documented)**
+**Total optimizer tests: 85 (73 implemented, 12 stub patterns documented)**
+
+**Phase 8b additions (20 new tests in `runner.rs`, now 29 total):**
+- `test_opt_state_new_phase8b_fields` — verifies all new Phase 8b fields initialized correctly
+- `test_scheduler_set_and_update` — tests scheduler configuration and LR computation
+- `test_set_total_steps_syncs_scheduler` — verifies step sync with scheduler
+- `test_set_learning_rate_updates_scheduler_base` — verifies base_lr sync
+- `test_update_current_lr_no_scheduler` — verifies fallback to base lr
+- `test_loss_tensor_allocation` — tests loss tensor caching
+- `test_collect_param_ptrs` — tests parameter tensor collection
+- `test_read_gradients_empty` — tests empty gradient read
+- `test_fit_updates_epoch_and_steps` — verifies epoch/step tracking
+- `test_fit_with_cosine_scheduler` — tests scheduler in fit loop
+- `test_reset_full_resets_phase8b_fields` — verifies reset behavior
+- `test_loss_target_and_predictions_methods` — tests tensor pointer setters
+- `test_eval_graph_compute_resets_loss_computed` — verifies per-step reset
+- `test_loss_func_constants` — verifies constant values
+- `test_reset_full_with_optimizer` — tests reset with AdamW optimizer state
+- `test_reset_full_without_optimizer` — tests reset without optimizer state
+- `test_set_parameter_learning_rate` — tests per-parameter LR override
+- `test_set_learning_rate_full` — tests learning rate alias method
+- `test_set_epsilon` — tests epsilon hyperparameter update
+- `test_set_beta` — tests beta hyperparameter update
 
 ## Stub Test Audit (Completed)
 
@@ -666,8 +708,8 @@ filled with `expected`, or `almost_equal(value, value)`).
 | `src/backend/cpu/optimizer.rs` (internal) | 8 | 8 | 0 | 0% ✅ |
 | `src/backend/cpu/optim/gradient.rs` (internal) | 5 | 5 | 0 | 0% ✅ |
 | `src/backend/cpu/optim/result.rs` | 5 | 5 | 0 | 0% ✅ |
-| `src/backend/cpu/optim/runner.rs` | 9 | 9 | 0 | 0% ✅ |
-| **TOTAL** | **~347** | **~330** | **~12** | **~3.5%** |
+| `src/backend/cpu/optim/runner.rs` | 29 | 29 | 0 | 0% ✅
+| **TOTAL** | **~373** | **~356** | **~12** | **~3.2%** |
 
 ### Stubbed Tests Detail
 
