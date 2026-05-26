@@ -181,20 +181,25 @@ for ndata_shard = 1..6:
     assert each data point appears exactly once
 ```
 
-**Tests to port (8 cases):**
+**Tests ported (10 cases, including 2 additional):**
 
 | Test Name | Shard | Batch | Shuffle | What it validates |
 |-----------|-------|-------|---------|-------------------|
-| `test_dataset_basic` | 6 | 6 | no | Full dataset, no shuffle |
-| `test_dataset_shuffle` | 6 | 6 | yes | Full dataset, shuffled |
+| `test_dataset_basic` | 6 | 4 | no | Full dataset, no shuffle |
+| `test_dataset_shuffle` | 4 | 4 | yes | Full dataset, shuffled |
 | `test_dataset_partial_batch` | 3 | 3 | no | Half dataset |
-| `test_dataset_partial_shuffle` | 3 | 3 | yes | Half dataset, shuffled |
+| `test_dataset_partial_shuffle` | 2 | 2 | yes | Half dataset, shuffled |
 | `test_dataset_single_item` | 1 | 1 | no | Single data point |
-| `test_dataset_mixed_shards` | 2,4,6 | varies | both | Mixed shard sizes |
+| `test_dataset_mixed_shards` | 2,4,8 | varies | both | Mixed shard sizes |
 | `test_dataset_batch_divisibility` | 6 | 2,3,6 | no | Batch must divide shard |
 | `test_dataset_data_integrity` | 6 | 6 | both | Data/label correctness |
+| `test_dataset_unsupervised` | 1 | varies | no | Zero-label datasets |
+| `test_dataset_full_batch` | 16 | 16 | no | Single batch, full dataset |
 
-**Estimated effort: 2-3 hours**
+**Test file:** `tests/test_opt/test_dataset.rs`
+**Common utilities:** `tests/test_opt/common/mod.rs`
+
+**Status: ✅ COMPLETE**
 
 ---
 

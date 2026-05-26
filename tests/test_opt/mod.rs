@@ -10,10 +10,12 @@
 //! - Training convergence (linear regression with SGD/AdamW)
 
 pub mod common;
-pub mod test_accum;
 pub mod test_dataset;
-pub mod test_epoch;
-pub mod test_fwd_bwd;
-pub mod test_grad;
-pub mod test_regression;
-pub mod test_split;
+
+// Future subtask modules (to be implemented in subsequent sprints)
+// pub mod test_accum;
+// pub mod test_epoch;
+// pub mod test_fwd_bwd;
+// pub mod test_grad;
+// pub mod test_regression;
+// pub mod test_split;

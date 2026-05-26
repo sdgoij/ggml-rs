@@ -40,3 +40,6 @@ mod test_pool;
 
 // Phase 4: Quantization tests
 mod test_quantize;
+
+// Phase 5: Optimizer tests
+pub mod test_opt;
