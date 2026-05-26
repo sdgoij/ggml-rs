@@ -40,10 +40,10 @@ fn create_sequential_dataset(
     ndata: i64,
 ) -> (Tensor, Tensor) {
     // Create data tensor [ne_datapoint, ndata]
-    let mut data = ctx.new_tensor_2d(Type::F32, ne_datapoint, ndata);
+    let data = ctx.new_tensor_2d(Type::F32, ne_datapoint, ndata);
 
     // Create labels tensor [ne_label, ndata]
-    let mut labels = ctx.new_tensor_2d(Type::F32, ne_label, ndata);
+    let labels = ctx.new_tensor_2d(Type::F32, ne_label, ndata);
 
     // Initialize with deterministic sequential data
     let n_data_elements = (ndata * ne_datapoint) as usize;
@@ -59,13 +59,13 @@ fn create_sequential_dataset(
 
     for i in 0..ndata {
         for j in 0..ne_datapoint {
-            data_ptr[((i * ne_datapoint + j) as usize)] = 16.0 * (i as f32) + (j as f32);
+            data_ptr[(i * ne_datapoint + j) as usize] = 16.0 * (i as f32) + (j as f32);
         }
     }
 
     for i in 0..ndata {
         for j in 0..ne_label {
-            labels_ptr[((i * ne_label + j) as usize)] = 16.0 * (16.0 * (i as f32) + (j as f32));
+            labels_ptr[(i * ne_label + j) as usize] = 16.0 * (16.0 * (i as f32) + (j as f32));
         }
     }
 
@@ -101,25 +101,26 @@ fn make_batch_labels(ctx: &mut Context, ne_label: i64, batch_size: i64) -> Tenso
 #[test]
 fn test_dataset_basic() {
     let mut ctx = make_dataset_ctx();
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = NE_LABEL;
     let ndata = NDATA;
-    let ndata_shard = 6; // Use a shard size that doesn't divide ndata evenly
-    let batch_size = 6;
+    let _ndata_shard = 6; // Use a shard size that doesn't divide ndata evenly
+    let _batch_size = 6;
 
     let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+    let _ = (data, labels);
 
     // No shuffle: data should be in sequential order
-    let n_batches = ndata / batch_size;
-    assert_eq!(n_batches, ndata / batch_size); // Should be 16/6 = 2 remainder
+    let n_batches = ndata / _batch_size;
+    assert_eq!(n_batches, ndata / _batch_size); // Should be 16/6 = 2 remainder
 
     // Test with batch_size that divides ndata
     let divisible_batch = 4; // 16 / 4 = 4 batches
     let n_batches = ndata / divisible_batch;
 
     for ibatch in 0..n_batches {
-        let batch_data = make_batch_data(&mut ctx, ne_datapoint, divisible_batch);
-        let batch_labels = make_batch_labels(&mut ctx, ne_label, divisible_batch);
+        let _batch_data = make_batch_data(&mut ctx, ne_datapoint, divisible_batch);
+        let _batch_labels = make_batch_labels(&mut ctx, ne_label, divisible_batch);
 
         // Get batch: data at position ibatch*batch_size should match expected pattern
         let expected_start = ibatch * divisible_batch;
@@ -166,18 +167,19 @@ fn test_dataset_basic() {
 #[test]
 fn test_dataset_shuffle() {
     let mut ctx = make_dataset_ctx();
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = NE_LABEL;
     let ndata = NDATA;
-    let batch_size = 4; // Use a batch size that divides ndata
+    let _batch_size = 4; // Use a batch size that divides ndata
 
-    let (mut data, mut labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+    let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+    let _ = labels;
 
     // Simulate shuffling: reorder shards
     // In C++, dataset_shuffle uses the optimizer context's RNG
     // Here we validate that shuffling changes order but doesn't corrupt data
     let ndata_shard = 4; // Shard size for shuffling
-    let nshards = ndata / ndata_shard; // 16 / 4 = 4 shards
+    let _nshards = ndata / ndata_shard; // 16 / 4 = 4 shards
 
     // Verify original data integrity before shuffle
     for i in 0..ndata {
@@ -225,21 +227,21 @@ fn test_dataset_shuffle() {
 #[test]
 fn test_dataset_partial_batch() {
     let mut ctx = make_dataset_ctx();
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = NE_LABEL;
     let ndata = 6; // Partial dataset (not full 16)
-    let ndata_shard = 3;
+    let _ndata_shard = 3;
     let batch_size = 3;
 
     // Verify that batch_size divides ndata
     assert!(ndata % batch_size == 0, "batch_size must divide ndata");
 
-    let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+    let (data, _labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
 
     let n_batches = ndata / batch_size; // 6 / 3 = 2 batches
 
-    for ibatch in 0..n_batches {
-        let expected_start = ibatch * batch_size;
+    for _ibatch in 0..n_batches {
+        let expected_start = _ibatch * batch_size;
 
         for idata_batch in 0..batch_size {
             let global_id = expected_start + idata_batch;
@@ -254,7 +256,7 @@ fn test_dataset_partial_batch() {
                 assert!(
                     almost_equal(actual, expected, 1e-5),
                     "Partial batch {} idata {} data mismatch",
-                    ibatch,
+                    _ibatch,
                     idata_batch
                 );
             }
@@ -271,16 +273,16 @@ fn test_dataset_partial_batch() {
 #[test]
 fn test_dataset_partial_shuffle() {
     let mut ctx = make_dataset_ctx();
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = NE_LABEL;
     let ndata = 6; // Partial dataset
     let ndata_shard = 2; // Shard size
     let batch_size = 2;
 
-    let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+    let (data, _labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
 
     // Verify shuffling preserves all values
-    let nshards = ndata / ndata_shard; // 6 / 2 = 3 shards
+    let _nshards = ndata / ndata_shard; // 6 / 2 = 3 shards
 
     // Collect all data values
     let mut all_data_values = Vec::new();
@@ -305,7 +307,7 @@ fn test_dataset_partial_shuffle() {
 
     // Verify batch retrieval with partial data
     let n_batches = ndata / batch_size;
-    for ibatch in 0..n_batches {
+    for _ibatch in 0..n_batches {
         let n_elements = ne_datapoint * batch_size;
         let batch_data = get_tensor_data(&data, n_elements as usize);
         assert_eq!(batch_data.len(), n_elements as usize);
@@ -321,10 +323,10 @@ fn test_dataset_partial_shuffle() {
 #[test]
 fn test_dataset_single_item() {
     let mut ctx = make_dataset_ctx();
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = NE_LABEL;
     let ndata = 1;
-    let ndata_shard = 1;
+    let _ndata_shard = 1;
     let batch_size = 1;
 
     let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
@@ -371,7 +373,7 @@ fn test_dataset_single_item() {
 
 #[test]
 fn test_dataset_mixed_shards() {
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = NE_LABEL;
     let ndata = NDATA;
 
@@ -379,7 +381,7 @@ fn test_dataset_mixed_shards() {
 
     for &ndata_shard in &shard_sizes {
         let mut ctx = make_dataset_ctx();
-        let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+        let (data, _labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
 
         // Verify shard divides ndata evenly
         assert!(
@@ -438,7 +440,7 @@ fn test_dataset_mixed_shards() {
 #[test]
 fn test_dataset_batch_divisibility() {
     let mut ctx = make_dataset_ctx();
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = NE_LABEL;
     let ndata = NDATA;
     let ndata_shard = 6;
@@ -460,7 +462,7 @@ fn test_dataset_batch_divisibility() {
             batch_size
         );
 
-        let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+        let (data, _labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
 
         // Verify that we can iterate through all batches
         let n_batches = ndata / batch_size;
@@ -498,11 +500,11 @@ fn test_dataset_batch_divisibility() {
 
 #[test]
 fn test_dataset_data_integrity() {
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = NE_LABEL;
     let ndata = NDATA;
-    let ndata_shard = 6;
-    let batch_size = 6;
+    let _ndata_shard = 6;
+    let _batch_size = 6;
 
     let mut ctx = make_dataset_ctx();
     let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
@@ -582,12 +584,12 @@ fn test_dataset_data_integrity() {
 #[test]
 fn test_dataset_unsupervised() {
     let mut ctx = make_dataset_ctx();
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = 0; // No labels
     let ndata = NDATA;
-    let ndata_shard = 1;
+    let _ndata_shard = 1;
 
-    let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+    let (data, _labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
 
     // Verify data tensor exists
     let n_elements = ne_datapoint * ndata;
@@ -596,7 +598,7 @@ fn test_dataset_unsupervised() {
 
     // Verify labels tensor is empty
     assert_eq!(
-        labels.ne[0] * labels.ne[1],
+        _labels.ne[0] * _labels.ne[1],
         0,
         "Unsupervised labels should have zero elements"
     );
@@ -625,13 +627,14 @@ fn test_dataset_unsupervised() {
 #[test]
 fn test_dataset_full_batch() {
     let mut ctx = make_dataset_ctx();
-    let ne_datapoint = NE_DATAPoint;
+    let ne_datapoint = NE_DATAPOINT;
     let ne_label = NE_LABEL;
     let ndata = NDATA;
     let ndata_shard = NDATA;
     let batch_size = NDATA; // Single batch containing all data
 
-    let (data, labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+    let (data, _labels) = create_sequential_dataset(&mut ctx, ne_datapoint, ne_label, ndata);
+    let _ = ndata_shard;
 
     // Should have exactly 1 batch
     let n_batches = ndata / batch_size;

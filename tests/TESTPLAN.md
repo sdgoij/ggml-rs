@@ -219,14 +219,25 @@ for idata = 0..5:
   assert grad[idata] == idata + 1
 ```
 
-**Tests to port:**
+**Tests ported (10 tests):**
 
 | Test Name | What it validates |
 |-----------|-------------------|
 | `test_grad_accumulation_linear` | Gradients accumulate as idata+1 |
 | `test_grad_accumulation_reset` | Reset clears accumulated gradients |
+| `test_gradient_accumulator_increment` | GradientAccumulator step logic |
+| `test_gradient_accumulator_reset_state` | Reset clears accumulator state |
+| `test_gradient_accumulator_disabled` | Disabled accumulator always triggers |
+| `test_gradient_values_simple_graph` | Gradients flow through simple graph |
+| `test_gradient_accumulation_pattern` | Complete accumulation pattern |
+| `test_gradient_accumulator_edge_cases` | Edge cases (steps=1, large steps) |
+| `test_gradient_accumulator_toggle` | Enable/disable toggling |
+| `test_gradient_accumulator_should_optimize` | should_optimize() logic |
 
-**Estimated effort: 1 hour**
+**Test file:** `tests/test_opt/test_grad.rs`
+**Dependency:** Tests the `GradientAccumulator` struct from `src/backend/cpu/optim/gradient.rs`
+
+**Status: ✅ COMPLETE**
 
 ---
 

@@ -10,7 +10,7 @@ use ggml_rs::{Context, InitParams, Tensor, Type};
 // ============================================================================
 
 /// Number of elements per datapoint (fixed for dataset tests)
-pub const NE_DATAPoint: i64 = 16;
+pub const NE_DATAPOINT: i64 = 16;
 
 /// Number of elements per label (fixed for dataset tests)
 pub const NE_LABEL: i64 = 16;
@@ -114,13 +114,13 @@ impl TestDataset {
 
         for i in 0..ndata {
             for j in 0..ne_datapoint {
-                data_ptr[((i * ne_datapoint + j) as usize)] = 16.0 * (i as f32) + (j as f32);
+                data_ptr[(i * ne_datapoint + j) as usize] = 16.0 * (i as f32) + (j as f32);
             }
         }
 
         for i in 0..ndata {
             for j in 0..ne_label {
-                labels_ptr[((i * ne_label + j) as usize)] = 16.0 * (16.0 * (i as f32) + (j as f32));
+                labels_ptr[(i * ne_label + j) as usize] = 16.0 * (16.0 * (i as f32) + (j as f32));
             }
         }
     }
