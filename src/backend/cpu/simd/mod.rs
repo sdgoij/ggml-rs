@@ -493,4 +493,142 @@ mod tests {
         // Just check we don't panic
         let _ = result;
     }
+
+    #[test]
+    fn test_vec_dot_q5_k_basic() {
+        // Q5_K format: 74 bytes per 256 elements
+        // Allocate extra space for bounds checking during super-block processing
+        // Max access: q1_base + 7 * 4 + 31 = 38 + 28 + 31 = 97
+        let mut x = vec![0u8; 128];
+        // Set scale = 1.0
+        x[68] = 0x00;
+        x[69] = 0x3C;
+        // q1: lower 4 bits all 8 (value 0 after subtracting 16)
+        for i in 0..32 {
+            x[38 + i] = 0x88; // 0x88 = (0 << 4) | 8
+        }
+        // qh: upper bit all 0 (so combined = 8)
+        for i in 0..38 {
+            x[70 + i] = 0x00;
+        }
+
+        // Need y to have at least 288 elements for sb=7, j=31 accessing y[287]
+        let y = vec![1.0f32; 288];
+        let result = vec_dot_q5_k_f32(&x, &y, 1);
+        let scalar_result = scalar::vec_dot_q5_k_f32(&x, &y, 1);
+        let level = get_simd_level();
+
+        // Just check SIMD matches scalar
+        let diff = (result - scalar_result).abs();
+        assert!(
+            diff < 0.1,
+            "Q5_K basic FAILED: simd={}, scalar={}, diff={}, level={:?}",
+            result,
+            scalar_result,
+            diff,
+            level
+        );
+    }
+
+    #[test]
+    fn test_vec_dot_q6_k_basic() {
+        // Q6_K format: 138 bytes per 256 elements
+        // Allocate extra space for bounds checking during super-block processing
+        // Max access: q2_base + 15 * 8 + 7 = 106 + 120 + 7 = 233
+        let mut x = vec![0u8; 512];
+        // Set scale = 1.0
+        x[38] = 0x00;
+        x[39] = 0x3C;
+        // q1: lower 4 bits all 0
+        for i in 0..64 {
+            x[42 + i] = 0x00;
+        }
+        // q2: bits 4-5 all 0
+        for i in 0..32 {
+            x[106 + i] = 0x00;
+        }
+        // qh: upper 2 bits all 0
+        for i in 0..32 {
+            x[6 + i] = 0x00;
+        }
+
+        // Q6_K: max access is sb=15, j=15: y[15*16 + 15] = y[255], plus sb_offset
+        // sb=15, sb_offset=240, j=15: y[240 + 15] = y[255] ✓
+        let y = vec![1.0f32; 256];
+        let result = vec_dot_q6_k_f32(&x, &y, 1);
+        let scalar_result = scalar::vec_dot_q6_k_f32(&x, &y, 1);
+
+        // Just check SIMD matches scalar
+        let diff = (result - scalar_result).abs();
+        assert!(
+            diff < 0.1,
+            "Q6_K basic: simd={}, scalar={}, diff={}",
+            result,
+            scalar_result,
+            diff
+        );
+    }
+
+    #[test]
+    fn test_vec_dot_q5_k_vs_scalar() {
+        // Test that SIMD implementation matches scalar
+        let mut x = vec![0u8; 128];
+        x[68] = 0x00;
+        x[69] = 0x40; // scale = 2.0
+        for i in 0..32 {
+            x[38 + i] = 0x44; // 0x44 = (4 << 4) | 4
+        }
+        for i in 0..38 {
+            x[70 + i] = 0xFF; // all qh bits set
+        }
+
+        // Need y to have at least 288 elements for sb=7, j=31 accessing y[287]
+        let y: Vec<f32> = (0..288).map(|i| i as f32 * 0.01).collect();
+
+        let result_simd = vec_dot_q5_k_f32(&x, &y, 1);
+        let result_scalar = scalar::vec_dot_q5_k_f32(&x, &y, 1);
+        let level = get_simd_level();
+
+        // Print debug info
+        assert!(
+            (result_simd - result_scalar).abs() < 0.1,
+            "Q5_K SIMD={} scalar={} level={:?}",
+            result_simd,
+            result_scalar,
+            level
+        );
+    }
+
+    #[test]
+    fn test_vec_dot_q6_k_vs_scalar() {
+        // Test that SIMD implementation matches scalar
+        // Max access: q2_base + 15 * 8 + 7 = 106 + 120 + 7 = 233
+        let mut x = vec![0u8; 512];
+        x[38] = 0x00;
+        x[39] = 0x40; // scale = 2.0
+        for i in 0..64 {
+            x[42 + i] = 0x08; // q1 values
+        }
+        for i in 0..32 {
+            x[106 + i] = 0x0C; // q2 values
+        }
+        for i in 0..32 {
+            x[6 + i] = 0xAA; // qh bits
+        }
+
+        let y: Vec<f32> = (0..256).map(|i| (i as f32 - 128.0) * 0.01).collect();
+
+        let result_simd = vec_dot_q6_k_f32(&x, &y, 1);
+        let result_scalar = scalar::vec_dot_q6_k_f32(&x, &y, 1);
+        let level = get_simd_level();
+
+        assert!(
+            (result_simd - result_scalar).abs() < 0.1,
+            "Q6_K vs scalar FAILED: simd={}, scalar={}, diff={}, level={:?}",
+            result_simd,
+            result_scalar,
+            (result_simd - result_scalar).abs(),
+            level
+        );
+    }
 }

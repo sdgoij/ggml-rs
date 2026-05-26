@@ -410,6 +410,18 @@ pub unsafe fn vec_dot_q4_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     result
 }
 
+/// AVX-512 vec_dot for Q5_K quantized data with f32
+///
+/// Uses AVX-512 FMA to process 16 f32 elements per vector register.
+/// Q5_K block format (per 256 elements):
+/// - bytes 0-1: scale (u16, f16)
+/// - bytes 2-5: d (u32, f32, 4 bytes)
+/// - bytes 6-37: qh (32 bytes, upper 2 bits for each 4-bit group)
+/// - bytes 38-67: q1 (30 bytes, lower 4 bits)
+/// - bytes 68-69: scales (u16, f16) - alternate scales
+/// - bytes 70-73: more qh data
+/// Total: 74 bytes per block
+#[inline]
 pub unsafe fn vec_dot_q5_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / Q5_K_BLOCK_BYTES).min(y.len() / Q5_K_N);
     if n == 0 {
@@ -425,37 +437,96 @@ pub unsafe fn vec_dot_q5_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
         let q1_base = blk_start + 38;
         let qh_base = blk_start + 70;
 
+        // Process 8 super-blocks of 32 elements each using AVX-512
         for sb in 0..8 {
             let sb_offset = sb * 32;
 
-            for j in 0..32 {
-                let q_low = x[q1_base + sb * 4 + j] & 0x0F;
-                let qh_byte = qh_base + (j / 8);
-                let qh_bit = j % 8;
+            // Process 16 elements at a time with AVX-512
+            // For each j in 0..32 step 16, we compute:
+            //   sum(val0[k] * y[sb*32 + j + k] for k in 0..16)
+            // + sum(val1[k] * y[sb*32 + j + 32 + k] for k in 0..16)
+            for j in (0..32).step_by(16) {
+                // Load 16 y values for first part (positions sb*32 + j .. sb*32 + j + 15)
+                let y_vec0 = _mm512_loadu_ps(&y[block * Q5_K_N + sb_offset + j]);
+                // Load 16 y values for second part (positions sb*32 + j + 32 .. sb*32 + j + 47)
+                let y_vec1 = _mm512_loadu_ps(&y[block * Q5_K_N + sb_offset + j + 32]);
 
-                let q_high = if qh_byte < x.len() && ((x[qh_byte] >> qh_bit) & 1) != 0 {
-                    q_low | 0x10
-                } else {
-                    q_low
-                };
-                let val0 = (q_high as i32) - 16;
+                // Build quantized values from q1 and qh for first 16 elements
+                let mut q_vals0: [i32; 16] = [0; 16];
+                let mut q_vals1: [i32; 16] = [0; 16];
 
-                let q_high1 = ((x[q1_base + sb * 4 + j] >> 4) as u8)
-                    | (if qh_byte + 1 < x.len() && (((x[qh_byte + 1] >> qh_bit) & 1) != 0) {
-                        0x10_u8
+                for k in 0..16 {
+                    let local_j = j + k;
+                    let q_low = x[q1_base + sb * 4 + local_j] & 0x0F;
+                    let qh_byte = qh_base + (local_j / 8);
+                    let qh_bit = local_j % 8;
+
+                    let q_high = if qh_byte < x.len() && ((x[qh_byte] >> qh_bit) & 1) != 0 {
+                        q_low | 0x10
                     } else {
-                        0_u8
-                    });
-                let val1 = (q_high1 as i32) - 16;
+                        q_low
+                    };
+                    q_vals0[k] = (q_high as i32) - 16;
 
-                result += scale * val0 as f32 * y[block * Q5_K_N + sb_offset + j];
-                result += scale * val1 as f32 * y[block * Q5_K_N + sb_offset + j + 32];
+                    let q_high1 = ((x[q1_base + sb * 4 + local_j] >> 4) as u8)
+                        | (if qh_byte + 1 < x.len() && (((x[qh_byte + 1] >> qh_bit) & 1) != 0) {
+                            0x10_u8
+                        } else {
+                            0_u8
+                        });
+                    q_vals1[k] = (q_high1 as i32) - 16;
+                }
+
+                // Convert i32 quantized values to f32 and compute dot product with FMA
+                let mut q_f32_0: [f32; 16] = [0.0; 16];
+                let mut q_f32_1: [f32; 16] = [0.0; 16];
+                for k in 0..16 {
+                    q_f32_0[k] = q_vals0[k] as f32;
+                    q_f32_1[k] = q_vals1[k] as f32;
+                }
+
+                let q_vec0 = _mm512_loadu_ps(q_f32_0.as_ptr());
+                let q_vec1 = _mm512_loadu_ps(q_f32_1.as_ptr());
+                let scale_vec = _mm512_set1_ps(scale);
+
+                let partial0 = _mm512_fmadd_ps(
+                    _mm512_mul_ps(q_vec0, scale_vec),
+                    y_vec0,
+                    _mm512_setzero_ps(),
+                );
+                let partial1 = _mm512_fmadd_ps(
+                    _mm512_mul_ps(q_vec1, scale_vec),
+                    y_vec1,
+                    _mm512_setzero_ps(),
+                );
+
+                // Horizontal sum
+                let mut sum0: [f32; 16] = [0.0; 16];
+                let mut sum1: [f32; 16] = [0.0; 16];
+                _mm512_storeu_ps(sum0.as_mut_ptr(), partial0);
+                _mm512_storeu_ps(sum1.as_mut_ptr(), partial1);
+
+                for k in 0..16 {
+                    result += sum0[k] + sum1[k];
+                }
             }
         }
     }
     result
 }
 
+/// AVX-512 vec_dot for Q6_K quantized data with f32
+///
+/// Uses AVX-512 FMA to process 16 f32 elements per vector register.
+/// Q6_K block format (per 256 elements):
+/// - bytes 0-5: scales (6 bytes)
+/// - bytes 6-37: qh (32 bytes, upper 2 bits)
+/// - bytes 38-39: d (u16, f16)
+/// - bytes 40-41: dmin (u16, f16)
+/// - bytes 42-105: q1 (64 bytes, lower 4 bits)
+/// - bytes 106-137: q2 (32 bytes, bits 4-5)
+/// Total: 138 bytes per block
+#[inline]
 pub unsafe fn vec_dot_q6_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / Q6_K_BLOCK_BYTES).min(y.len() / Q6_K_N);
     if n == 0 {
@@ -472,14 +543,18 @@ pub unsafe fn vec_dot_q6_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
         let q2_base = blk_start + 106;
         let qh_base = blk_start + 6;
 
+        // Process 16 super-blocks of 16 elements each using AVX-512
         for sb in 0..16 {
             let sb_offset = sb * 16;
             let qh_bit = sb % 4;
             let qh_byte = qh_base + sb / 4;
 
+            // Process 16 elements at a time with AVX-512
+            let mut q_vals: [i32; 16] = [0; 16];
             for j in 0..16 {
                 let q1_val = x[q1_base + sb * 2 + j] as i32;
-                let q2_val = if j % 2 == 0 {
+                // Match scalar: j < 2 uses shift 0, j >= 2 uses shift 2
+                let q2_val = if j < 2 {
                     (x[q2_base + sb * 8 + j / 2] >> 0) & 0x03
                 } else {
                     (x[q2_base + sb * 8 + j / 2] >> 2) & 0x03
@@ -490,9 +565,28 @@ pub unsafe fn vec_dot_q6_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
                     0
                 };
                 let combined = ((q2_val as i32) << 4) | q1_val | ((qh_val as i32) << 2);
-                let val = combined as i8 as i32 - 32;
+                q_vals[j] = combined as i8 as i32 - 32;
+            }
 
-                result += scale * val as f32 * y[block * Q6_K_N + sb_offset + j];
+            // Convert i32 quantized values to f32 and compute dot product with FMA
+            let mut q_f32: [f32; 16] = [0.0; 16];
+            for j in 0..16 {
+                q_f32[j] = q_vals[j] as f32;
+            }
+
+            let q_vec = _mm512_loadu_ps(q_f32.as_ptr());
+            let y_vec = _mm512_loadu_ps(&y[block * Q6_K_N + sb_offset]);
+            let scale_vec = _mm512_set1_ps(scale);
+
+            let partial =
+                _mm512_fmadd_ps(_mm512_mul_ps(q_vec, scale_vec), y_vec, _mm512_setzero_ps());
+
+            // Horizontal sum
+            let mut sum: [f32; 16] = [0.0; 16];
+            _mm512_storeu_ps(sum.as_mut_ptr(), partial);
+
+            for j in 0..16 {
+                result += sum[j];
             }
         }
     }

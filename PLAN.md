@@ -147,8 +147,8 @@ Port Remaining ggml C++ Code to Rust
 - [x] **IQ5_K SIMD dot products** — IQ5_K format (*`vec_dot_iq5_k_f32` with scalar fallback + SIMD variants for AVX2/AVX512/NEON, matching ggml's IQ5_K block structure)*
 - [x] **IQ6_S SIMD dot products** — IQ6_S format (*`vec_dot_iq6_s_f32` with scalar fallback + SIMD variants for AVX2/AVX512/NEON, matching ggml's IQ6_S block structure)*
 - [x] **MXFP4/NVFP4 SIMD dot products** — MXFP4, NVFP4 (*`vec_dot_mxfp4_f32`, `vec_dot_nvfp4_f32` with SIMD variants for AVX2/AVX512/NEON)*
-- [x] **Q5_K AVX-512 specialized kernels** — dedicated AVX-512 vec_dot_q5_k implementation (*currently falls through to scalar; add AVX-512 specific 32-element unrolled kernel in `simd/avx512/`)*
-- [x] **Q6_K AVX-512 specialized kernels** — dedicated AVX-512 vec_dot_q6_k implementation (*currently falls through to scalar; add AVX-512 specific kernel in `simd/avx512/`)*
+- [x] **Q5_K AVX-512 specialized kernels** — dedicated AVX-512 vec_dot_q5_k implementation with FMA instructions in `simd/avx512/`
+- [x] **Q6_K AVX-512 specialized kernels** — dedicated AVX-512 vec_dot_q6_k implementation with FMA instructions in `simd/avx512/`
 
 #### 5.2 Quantization
 - [x] **All quantization block types** — Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q8_1 (*with `dequantize`/`quantize` in `quant.rs`)*
@@ -319,8 +319,8 @@ Port Remaining ggml C++ Code to Rust
 - [x] **IQ6_S vec_dot** — implement `vec_dot_iq6_s_f32` with dispatch, scalar fallback, and AVX2/AVX512/NEON kernels
 - [x] **MXFP4 vec_dot** — implement `vec_dot_mxfp4_f32` with SIMD kernels
 - [x] **NVFP4 vec_dot** — implement `vec_dot_nvfp4_f32` with SIMD kernels
-- [ ] **Q5_K AVX-512 specialized kernel** — dedicated AVX-512 kernel in `simd/avx512/` (currently dispatches to scalar)
-- [ ] **Q6_K AVX-512 specialized kernel** — dedicated AVX-512 kernel in `simd/avx512/` (currently dispatches to scalar)
+- [x] **Q5_K AVX-512 specialized kernel** — dedicated AVX-512 kernel in `simd/avx512/` with FMA instructions
+- [x] **Q6_K AVX-512 specialized kernel** — dedicated AVX-512 kernel in `simd/avx512/` with FMA instructions
 
 ### Binary Operations (`src/backend/cpu/binary_ops.rs`)
 - [x] **DivInt op** — integer division (truncate a/b to i32, then back to f32); implement in `execute_binary_f32`, `execute_binary_f16`, `execute_binary_bf16`
