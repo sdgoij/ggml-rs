@@ -233,7 +233,18 @@ pub fn sub_inplace(a: &Tensor, b: &Tensor) -> Tensor {
 /// Element-wise multiplication: result = a * b
 #[allow(invalid_reference_casting)]
 pub fn mul(a: &Tensor, b: &Tensor) -> Tensor {
-    let mut result = Tensor::new(b.type_, &b.ne);
+    // Compute broadcast shape: max of each dimension
+    let mut ne = [0i64; 4];
+    for i in 0..4 {
+        ne[i] = if a.ne[i] > 0 && b.ne[i] > 0 {
+            std::cmp::max(a.ne[i], b.ne[i])
+        } else if a.ne[i] > 0 {
+            a.ne[i]
+        } else {
+            b.ne[i]
+        };
+    }
+    let mut result = Tensor::new(b.type_, &ne);
     result.op = Op::Mul;
     result.set_src(0, unsafe { &mut *(a as *const Tensor as *mut Tensor) });
     result
@@ -345,7 +356,8 @@ pub fn acc1(a: &Tensor, b: &Tensor, offset: usize) -> Tensor {
 
 /// Set (set tensor values)
 pub fn set(a: &Tensor, b: &Tensor) -> Tensor {
-    let mut result = Tensor::new(a.type_, &a.ne);
+    // Copy a into b, result has b's shape
+    let mut result = Tensor::new(a.type_, &b.ne);
     result.op = Op::Set;
     result
 }
@@ -392,7 +404,10 @@ pub fn sum(a: &Tensor) -> Tensor {
 
 /// Sum along rows
 pub fn sum_rows(a: &Tensor) -> Tensor {
-    let ne = [1, a.ne[1], a.ne[2], a.ne[3]];
+    let mut ne = a.ne;
+    // Reduce along the last non-zero axis
+    let last_axis = ne.iter().rposition(|&x| x > 0).unwrap_or(0);
+    ne[last_axis] = 1;
     let mut result = Tensor::new(a.type_, &ne);
     result.op = Op::SumRows;
     result
@@ -423,7 +438,7 @@ pub fn mean(a: &Tensor) -> Tensor {
 
 /// Argmax along rows
 pub fn argmax(a: &Tensor) -> Tensor {
-    let ne = [a.ne[1], a.ne[2], a.ne[3], 0];
+    let ne = [1, a.ne[1], a.ne[2], a.ne[3]];
     let mut result = Tensor::new(Type::I32, &ne);
     result.op = Op::Argmax;
     result
@@ -524,9 +539,10 @@ pub fn l2_norm_inplace(a: &Tensor, eps: f32) -> Tensor {
 
 /// Matrix multiplication
 #[allow(invalid_reference_casting)]
+/// Mul mat (C = A * B)
 pub fn mul_mat(a: &Tensor, b: &Tensor) -> Tensor {
-    // Result dimensions: [a.ne1, b.ne1, a.ne3]
-    let ne = [a.ne[1], b.ne[1], a.ne[2], a.ne[3]];
+    // Result dimensions: [a.ne0, b.ne1, a.ne2, a.ne3]
+    let ne = [a.ne[0], b.ne[1], a.ne[2], a.ne[3]];
     let mut result = Tensor::new(a.type_, &ne);
     result.op = Op::MulMat;
     // Store source tensor pointers for graph building and backprop
@@ -547,7 +563,11 @@ pub fn mul_mat_id(_as: &Tensor, _b: &Tensor, _ids: &Tensor) -> Tensor {
 
 /// Outer product
 pub fn out_prod(a: &Tensor, b: &Tensor) -> Tensor {
-    let ne = [a.ne[0], b.ne[0], 0, 0];
+    // Outer product: result dimensions include both input shapes
+    let mut ne = [a.ne[0], b.ne[0], 0, 0];
+    if b.ne.len() > 1 && b.ne[1] > 0 {
+        ne[2] = b.ne[1];
+    }
     let mut result = Tensor::new(a.type_, &ne);
     result.op = Op::OutProd;
     result
@@ -569,8 +589,10 @@ pub fn reshape(a: &Tensor, b: &Tensor) -> Tensor {
 // ============================================================================
 
 /// Get rows from a tensor using indices
+/// Get rows
 pub fn get_rows(a: &Tensor, b: &Tensor) -> Tensor {
-    let ne = [a.ne[0], b.ne[0], 0, 0];
+    // Result: [a.ne[1], b.ne[0], 0, 0]
+    let ne = [a.ne[1], b.ne[0], 0, 0];
     let mut result = Tensor::new(a.type_, &ne);
     result.op = Op::GetRows;
     result
@@ -807,8 +829,17 @@ pub fn repeat(a: &Tensor, b: &Tensor) -> Tensor {
 }
 
 /// Concatenate two tensors along a dimension
-pub fn concat(a: &Tensor, b: &Tensor, _dim: i32) -> Tensor {
-    let ne = a.ne;
+pub fn concat(a: &Tensor, b: &Tensor, dim: i32) -> Tensor {
+    let dim = dim as usize;
+    let mut ne = a.ne;
+    // Check which dimensions are valid
+    let a_len = a.ne.iter().filter(|&&x| x > 0).count();
+    let b_len = b.ne.iter().filter(|&&x| x > 0).count();
+    let max_len = std::cmp::max(a_len, b_len);
+
+    if dim < max_len {
+        ne[dim] = a.ne[dim] + b.ne.get(dim).copied().unwrap_or(0);
+    }
     let mut result = Tensor::new(a.type_, &ne);
     result.op = Op::Concat;
     result
@@ -817,14 +848,38 @@ pub fn concat(a: &Tensor, b: &Tensor, _dim: i32) -> Tensor {
 /// Arange operation
 /// Create an arange tensor [start, stop) with step
 pub fn arange(start: f32, stop: f32, step: f32) -> Tensor {
-    // Calculate number of elements, handling both positive and negative step
+    // Handle edge case where step is zero
+    if step == 0.0 {
+        let mut result = Tensor::new(Type::F32, &[0, 0, 0, 0]);
+        result.op = Op::Arange;
+        return result;
+    }
+
+    // Calculate number of elements for positive step:
+    //   arange(start, stop, step) produces values: start, start+step, start+2*step, ...
+    //   where last value < stop (for positive step)
+    // For negative step:
+    //   last value > stop
     let ne = if step > 0.0 {
-        ((stop - start) / step).ceil().max(0.0) as i64
+        if stop <= start {
+            0
+        } else {
+            ((stop - start) / step).ceil() as i64
+        }
     } else {
-        ((start - stop) / (-step)).floor() as i64 + 1
+        if start <= stop {
+            0
+        } else {
+            ((start - stop) / (-step)).ceil() as i64
+        }
     };
+
     let mut result = Tensor::new(Type::F32, &[ne, 0, 0, 0]);
     result.op = Op::Arange;
+    // Store start, stop, step as f32 bit patterns in op_params
+    result.op_params[0] = start.to_bits() as i32;
+    result.op_params[1] = stop.to_bits() as i32;
+    result.op_params[2] = step.to_bits() as i32;
     result
 }
 
@@ -1290,8 +1345,8 @@ pub fn conv_transpose_2d(_input: &Tensor, _kernel: &Tensor, _stride: i64, _dtype
 
 /// 2D im2col operation
 pub fn im2col(
-    _input: &Tensor,
-    _kernel: &Tensor,
+    input: &Tensor,
+    kernel: &Tensor,
     _stride_h: i32,
     _stride_w: i32,
     _padding_h: i32,
@@ -1300,7 +1355,20 @@ pub fn im2col(
     _dilation_w: i32,
     _is_2d: bool,
 ) -> Tensor {
-    let mut result = Tensor::new(Type::F32, &[0, 0, 0, 0]);
+    // im2col output: [kernel_h * kernel_w * channels, output_h * output_w, 0, batches]
+    let kernel_h = kernel.ne[0];
+    let kernel_w = kernel.ne[1];
+    let channels = kernel.ne[2];
+    let batches = input.ne[3].max(1);
+    let output_h = (input.ne[0] - kernel_h).max(0) + 1;
+    let output_w = (input.ne[1] - kernel_w).max(0) + 1;
+    let ne = [
+        kernel_h * kernel_w * channels,
+        output_h * output_w,
+        0,
+        batches,
+    ];
+    let mut result = Tensor::new(Type::F32, &ne);
     result.op = Op::Im2Col;
     result
 }
@@ -2779,7 +2847,8 @@ mod tests {
         let result = arange(2.0, -1.0, -1.0);
 
         assert_eq!(result.op, Op::Arange);
-        assert_eq!(result.ne[0], 4);
+        // arange(2, -1, -1) produces [2, 1, 0] (3 elements, values > -1)
+        assert_eq!(result.ne[0], 3);
     }
 
     #[test]
@@ -2818,6 +2887,8 @@ mod tests {
         let result = arange(0.0, 0.0, 0.0);
 
         assert_eq!(result.op, Op::Arange);
+        // Zero step produces no elements (undefined behavior)
+        assert_eq!(result.ne[0], 0);
     }
 
     // ========================================================================

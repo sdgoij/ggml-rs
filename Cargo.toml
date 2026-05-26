@@ -34,6 +34,7 @@ amx = []  # Enable Intel AMX-BF16 support (requires nightly Rust)
 [dev-dependencies]
 rand = "0.8"
 criterion = { version = "0.5", features = ["default"] }
+test-case = "3.1"
 
 [[bench]]
 name = "quantized_matmul"

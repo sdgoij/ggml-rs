@@ -457,13 +457,17 @@ pub fn roll_tensor(tensor: &mut crate::Tensor, src: &crate::Tensor, shift: i64, 
 }
 
 /// Arange tensor
-pub fn arange_tensor(tensor: &mut crate::Tensor, start: i32, _end: i32, step: i32) {
+/// start, stop, step are f32 values stored as i32 bit patterns in op_params
+pub fn arange_tensor(tensor: &mut crate::Tensor, start_bits: i32, _stop_bits: i32, step_bits: i32) {
+    let start = f32::from_bits(start_bits as u32);
+    let step = f32::from_bits(step_bits as u32);
+
     let data = unsafe {
         std::slice::from_raw_parts_mut(tensor.data as *mut f32, tensor.nelements() as usize)
     };
 
     for (i, elem) in data.iter_mut().enumerate() {
-        *elem = (start + i as i32 * step) as f32;
+        *elem = start + i as f32 * step;
     }
 }
 
