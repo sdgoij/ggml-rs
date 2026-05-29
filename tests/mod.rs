@@ -12,6 +12,7 @@
 //! - **test_binary_ops.rs** — Binary operations (add, sub, mul, div, etc.)
 //! - **test_norm.rs** — Normalization operations (norm, rms_norm, layer_norm, etc.)
 //! - **test_graph.rs** — Graph execution tests
+//! - **test_edge_cases.rs** — Edge case testing (zero-size, scalar, large tensors)
 //!
 //! ## Running Tests
 //!
@@ -31,6 +32,9 @@ pub mod common;
 // Phase 1 tests
 mod test_arange;
 mod test_cont;
+
+// Phase 6: Edge case testing (P0 priority)
+mod test_edge_cases;
 
 // Phase 2: test-backend-ops.cpp port
 pub mod test_ops;

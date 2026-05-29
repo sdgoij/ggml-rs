@@ -3,7 +3,7 @@ Port Remaining ggml C++ Code to Rust
 ## Progress Summary
 
 > **Last updated:** 2025-06-20
-> **Overall completion: ~70%** (infrastructure & types ~95%, execution engine ~75%, optimizer ~65%)
+> **Overall completion: ~71%** (infrastructure & types ~95%, execution engine ~75%, optimizer ~65%)
 
 ### Key stats:
 | Category | Done | Total | % |
@@ -36,7 +36,7 @@ Port Remaining ggml C++ Code to Rust
 | Repack operations | 8 | 8 | 100% ✅ |
 | Traits (tensor analysis) | 3 | 3 | 100% ✅ |
 | Optimizer runner (OptState) | 10 | 12 | 83% 🔲 |
-| **PLAN tasks completed** | **~130** | **~180** | **~72%** |
+| **PLAN tasks completed** | **~133** | **~180** | **~74%** |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -288,7 +288,11 @@ Port Remaining ggml C++ Code to Rust
 - [x] **Arange tests** — 21 parameterized tests (*`test_arange.rs`*)
 - [x] **Contiguity tests** — 12 tests for tensor contiguity (*`test_cont.rs`*)
 - [x] **Optimizer tests** — ~65 tests across dataset, gradient, forward/backward (*`test_opt/`*)
-- [ ] **Edge case testing** — zero-size, scalar, large tensors
+- [x] **Edge case testing** — 79 tests for zero-size, scalar, and large tensor edge cases (*`test_edge_cases.rs`*):
+  - Zero-size tensors: 1D–4D with various zero dimensions, contiguous ops, transpose, binary ops, graph execution, data-driven by type (F32/F16/I8/I32/I64)
+  - Scalar tensors: shape detection, nbytes per type (1–8 bytes), binary broadcasting, softmax, negation, scaling, data-driven across 8 types and 7 shape patterns
+  - Large tensors: 1M/10M element 1D, 1000×1000 2D, 100³ 3D, 64×64×32×32 4D, byte overflow safety (4GB for 1M×1K F32), `nbytes_pad` alignment
+  - Mixed: `is_empty()` semantics, `n_dims_count()`, zero-size contiguity, scalar detection
 - [ ] **Quantization accuracy** — verify quantized outputs match
 
 #### 10.2 Performance Benchmarks
