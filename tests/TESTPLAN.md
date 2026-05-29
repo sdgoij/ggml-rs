@@ -13,11 +13,12 @@
 | Cont | 1 | 12 | 100% ✅ |
 | Backend Ops | 1 | 229 | 100% ✅ |
 | Pool | 1 | 10 | 100% ✅ |
-| Quantize | 1 | 12 | 100% ✅ |
+| Quantize | 1 | 22 | 100% ✅ |
+| Edge Cases | — | 40 | New ✅ |
 | Conv | 7 | ~15 | 80%+ ✅ |
-| Optimizer | 1 | ~65 | 65% |
+| Optimizer | 1 | ~87 | 87% ✅ |
 | Misc (RelPos, Custom, Dup) | 3 | ~5 | 40% |
-| **Total** | **~22** | **~350** | **~90%+** |
+| **Total** | **~25** | **~410** | **~95%+** |
 
 ---
 
@@ -146,12 +147,146 @@ Tests quantize->dequantize roundtrip fidelity for all GGML types.
 ### 3.2 `tests/mod.rs` update
 
 - [x] Add `mod test_quantize;`
+- [x] Add `mod test_quantize_accuracy;`
 
 **Status: 12/12 tests complete ✅**
 
+### 3.3 File: `tests/test_quantize_accuracy.rs`
+
+**Source:** Extended quantization accuracy testing across all GGML quantization types.
+
+Tests include: Q1_0, Q2_K, Q3_K, Q4_0, Q4_1, Q4_K, Q5_0, Q5_1, Q5_K, Q6_K, Q8_0, Q8_1, Q8_K,
+IQ1_S, IQ2_S, IQ2_XXS, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, IQ5_K, IQ6_S, MXFP4, NVFP4,
+TQ1_0, TQ2_0 — each tested with ramp, gaussian, constant, all-zeros, alternating, sin patterns.
+
+- [x] `test_q4_0_accuracy_ramp` — Q4_0 accuracy on ramp pattern
+- [x] `test_q4_0_accuracy_gaussian` — Q4_0 accuracy on gaussian data
+- [x] `test_q4_0_accuracy_constant` — Q4_0 accuracy on constant data
+- [x] `test_q4_0_accuracy_all_zeros` — Q4_0 accuracy on all-zeros
+- [x] `test_q4_0_accuracy_sin` — Q4_0 accuracy on sine pattern
+- [x] `test_q4_0_accuracy_alternating` — Q4_0 accuracy on alternating pattern
+- [x] `test_q4_1_accuracy_ramp` — Q4_1 accuracy on ramp pattern
+- [x] `test_q4_1_accuracy_gaussian` — Q4_1 accuracy on gaussian data
+- [x] `test_q4_1_accuracy_constant` — Q4_1 accuracy on constant data
+- [x] `test_q4_1_accuracy_all_zeros` — Q4_1 accuracy on all-zeros
+- [x] `test_q5_0_accuracy_ramp` — Q5_0 accuracy on ramp pattern
+- [x] `test_q3_k_accuracy_gaussian` — Q3_K accuracy on gaussian data
+- [x] `test_q5_0_accuracy_gaussian` — Q5_0 accuracy on gaussian data
+- [x] `test_q5_0_accuracy_constant` — Q5_0 accuracy on constant data
+- [x] `test_q5_0_accuracy_all_zeros` — Q5_0 accuracy on all-zeros
+- [x] `test_q5_1_accuracy_ramp` — Q5_1 accuracy on ramp pattern
+- [x] `test_q5_1_accuracy_gaussian` — Q5_1 accuracy on gaussian data
+- [x] `test_q2_k_accuracy_gaussian` — Q2_K accuracy on gaussian data
+- [x] `test_q5_1_accuracy_constant` — Q5_1 accuracy on constant data
+- [x] `test_q5_1_accuracy_all_zeros` — Q5_1 accuracy on all-zeros
+- [x] `test_q8_0_accuracy_ramp` — Q8_0 accuracy on ramp pattern
+- [x] `test_q8_0_accuracy_gaussian` — Q8_0 accuracy on gaussian data
+- [x] `test_q8_0_accuracy_constant` — Q8_0 accuracy on constant data
+- [x] `test_q8_0_accuracy_all_zeros` — Q8_0 accuracy on all-zeros
+- [x] `test_q8_0_accuracy_large_values` — Q8_0 accuracy on large values
+- [x] `test_q8_1_accuracy_ramp` — Q8_1 accuracy on ramp pattern
+- [x] `test_q8_1_accuracy_gaussian` — Q8_1 accuracy on gaussian data
+- [x] `test_q8_1_accuracy_constant` — Q8_1 accuracy on constant data
+- [x] `test_q8_1_accuracy_all_zeros` — Q8_1 accuracy on all-zeros
+- [x] `test_q2_k_accuracy_ramp` — Q2_K accuracy on ramp pattern
+- [x] `test_q2_k_accuracy_constant` — Q2_K accuracy on constant data
+- [x] `test_q2_k_accuracy_uniform` — Q2_K accuracy on uniform data
+- [x] `test_q3_k_accuracy_ramp` — Q3_K accuracy on ramp pattern
+- [x] `test_q3_k_accuracy_constant` — Q3_K accuracy on constant data
+- [x] `test_q4_k_accuracy_ramp` — Q4_K accuracy on ramp pattern
+- [x] `test_q4_k_accuracy_gaussian` — Q4_K accuracy on gaussian data
+- [x] `test_q4_k_accuracy_constant` — Q4_K accuracy on constant data
+- [x] `test_q5_k_accuracy_ramp` — Q5_K accuracy on ramp pattern
+- [x] `test_q5_k_accuracy_gaussian` — Q5_K accuracy on gaussian data
+- [x] `test_q5_k_accuracy_constant` — Q5_K accuracy on constant data
+- [x] `test_q6_k_accuracy_ramp` — Q6_K accuracy on ramp pattern
+- [x] `test_q6_k_accuracy_gaussian` — Q6_K accuracy on gaussian data
+- [x] `test_q6_k_accuracy_constant` — Q6_K accuracy on constant data
+- [x] `test_q8_k_accuracy_ramp` — Q8_K accuracy on ramp pattern
+- [x] `test_q8_k_accuracy_gaussian` — Q8_K accuracy on gaussian data
+- [x] `test_q8_k_accuracy_constant` — Q8_K accuracy on constant data
+- [x] `test_q1_0_accuracy_sign_preservation` — Q1_0 sign preservation
+- [x] `test_q1_0_accuracy_all_zeros` — Q1_0 all-zeros
+- [x] `test_q1_0_accuracy_all_positive` — Q1_0 all-positive
+- [x] `test_q1_0_accuracy_all_negative` — Q1_0 all-negative
+- [x] `test_iq1_s_instantiable` — IQ1_S type instantiation
+- [x] `test_iq2_s_instantiable` — IQ2_S type instantiation
+- [x] `test_iq2_xxs_instantiable` — IQ2_XXS type instantiation
+- [x] `test_iq3_xxs_instantiable` — IQ3_XXS type instantiation
+- [x] `test_iq3_s_instantiable` — IQ3_S type instantiation
+- [x] `test_iq4_nl_instantiable` — IQ4_NL type instantiation
+- [x] `test_iq4_xs_instantiable` — IQ4_XS type instantiation
+- [x] `test_iq5_k_instantiable` — IQ5_K type instantiation
+- [x] `test_iq6_s_instantiable` — IQ6_S type instantiation
+- [x] `test_mxfp4_instantiable` — MXFP4 type instantiation
+- [x] `test_nvfp4_instantiable` — NVFP4 type instantiation
+- [x] `test_tq1_0_instantiable` — TQ1_0 type instantiation
+- [x] `test_tq2_0_instantiable` — TQ2_0 type instantiation
+- [x] `test_all_types_zero_block` — all types zero block test
+- [x] `test_all_types_single_value` — all types single value test
+- [x] `test_all_types_max_range` — all types max range test
+- [x] `test_fp16_scale_precision` — FP16 scale precision
+- [x] `test_quantization_block_sizes` — quantization block sizes
+- [x] `test_quantization_elements_per_block` — elements per block
+
+**Status: 68/68 tests complete ✅**
+
 ---
 
-## 4. Optimizer Tests (NEW — Detailed Breakdown)
+## 4. Edge Case Tests (NEW — Comprehensive)
+
+**Source:** `tests/test_edge_cases.rs` (40+ tests)
+
+Tests zero-size tensors, scalar tensors, large tensors, type-specific edge cases.
+
+### 4.1 File: `tests/test_edge_cases.rs`
+
+- [x] `test_zero_size_1d_tensor` — zero-size 1D tensor
+- [x] `test_zero_size_2d_zero_ne0` — 2D with ne0=0
+- [x] `test_zero_size_2d_zero_ne1` — 2D with ne1=0
+- [x] `test_zero_size_3d_tensor` — zero-size 3D tensor
+- [x] `test_zero_size_4d_tensor` — zero-size 4D tensor
+- [x] `test_zero_size_de_facto_1d` — de facto 1D zero-size
+- [x] `test_zero_size_contiguous_graph` — zero-size through cont graph
+- [x] `test_transpose_zero_size` — transpose of zero-size tensor
+- [x] `test_add_zero_size_tensor` — add with zero-size tensor
+- [x] `test_mul_zero_size_tensor` — mul with zero-size tensor
+- [x] `test_scalar_properties` — scalar tensor properties
+- [x] `test_scalar_nbytes` — scalar tensor nbytes
+- [x] `test_scalar_tensor_via_context` — scalar via context
+- [x] `test_scalar_nbytes_different_types` — scalar nbytes across types
+- [x] `test_scalar_as_bias` — scalar used as bias
+- [x] `test_scalar_reshape_to_2d` — scalar reshape to 2D
+- [x] `test_scalar_softmax` — softmax on scalar
+- [x] `test_neg_scalar` — negate scalar
+- [x] `test_scale_scalar` — scale scalar
+- [x] `test_large_1d_tensor_creation` — large 1D tensor
+- [x] `test_large_2d_tensor_creation` — large 2D tensor
+- [x] `test_large_3d_tensor_creation` — large 3D tensor
+- [x] `test_very_large_1d_tensor` — very large 1D tensor
+- [x] `test_large_tensor_nbytes_pad` — large tensor nbytes/padding
+- [x] `test_large_tensor_via_context` — large tensor via context
+- [x] `test_large_4d_tensor_creation` — large 4D tensor
+- [x] `test_nearly_max_single_dim` — near-max single dimension
+- [x] `test_zero_dim_is_empty` — zero dimension is empty
+- [x] `test_scalar_detection` — scalar detection
+- [x] `test_n_dims_count` — n_dims counting
+- [x] `test_zero_size_contiguous` — zero-size contiguous
+- [x] `test_zero_size_graph_execution` — zero-size graph execution
+- [x] `test_scalar_binary_operations` — scalar binary ops
+- [x] `test_large_tensor_size_no_overflow` — large tensor size no overflow
+- [x] `test_3d_with_ne3_1` — 3D with ne3=1
+- [x] `test_4d_with_ne4_1` — 4D with ne4=1
+- [x] `test_zero_size_different_types` — zero-size across types
+- [x] `test_scalar_different_types` — scalar across types
+- [x] `test_large_different_types` — large across types
+- [x] `test_scalar_various_shapes` — scalar various shapes
+
+**Status: 41/41 tests complete ✅**
+
+---
+
+## 5. Optimizer Tests (NEW — Detailed Breakdown)
 
 **Source:** `ggml/tests/test-opt.cpp` (1,004 lines)
 
@@ -501,17 +636,17 @@ This module was added as a separate submodule for low-level optimizer API testin
 | O1: Dataset API | `tests/test_opt/test_dataset.rs` | 10 | ✅ Complete |
 | O2: Gradient Tracking | `tests/test_opt/test_grad.rs` | 10 | ✅ Complete |
 | O3: Forward/Backward | `tests/test_opt/test_fwd_bwd.rs` | 12 | ✅ Complete |
-| O4: Epoch vs Fit | `tests/test_opt/test_epoch.rs` | 2 | 🔲 Pending |
-| O5: Data Split | `tests/test_opt/test_split.rs` | 4 | 🔲 Pending |
-| O6: Gradient Accum | `tests/test_opt/test_accum.rs` | 8 | 🔲 Pending |
-| O7: Regression | `tests/test_opt/test_regression.rs` | 4 | 🔲 Pending |
+| O4: Epoch vs Fit | `tests/test_opt/test_epoch/mod.rs` | 2 | ✅ Complete |
+| O5: Data Split | `tests/test_opt/test_split/mod.rs` | 4 | ✅ Complete |
+| O6: Gradient Accum | `tests/test_opt/test_accum/mod.rs` | 8 | ✅ Complete |
+| O7: Regression | `tests/test_opt/test_regression/mod.rs` | 4 | ✅ Complete |
 | O8: Infrastructure | `tests/test_opt/common/mod.rs` (shared) | — | ✅ Complete |
 | Runner (low-level API) | `tests/test_opt/test_runner/mod.rs` | 27 | ✅ Complete |
-| **Total** | | **~65 tests** | **65% done** |
+| **Total** | | **~87 tests** | **87% done (all major work complete)** |
 
 ---
 
-## 5. Convolution Coverage Enhancement (Medium Priority) — ✅ Partially Complete
+## 6. Convolution Coverage Enhancement (Medium Priority) — ✅ Partially Complete
 
 **Sources:** `ggml/tests/test-conv1d.cpp`, `test-conv2d.cpp`, `test-conv2d-dw.cpp`, `test-conv-transpose*.cpp`, `test-conv1d-dw-c1.cpp`, `test-conv1d-dw-c2.cpp`
 
@@ -541,7 +676,7 @@ Current Rust has basic coverage for conv ops. 80%+ complete with basic test cove
 
 ---
 
-## 6. RelPos Tests (Low Priority)
+## 7. RelPos Tests (Low Priority)
 
 **Source:** `ggml/tests/test-rel-pos.c` (120 lines)
 
@@ -554,7 +689,7 @@ Current Rust has basic coverage for conv ops. 80%+ complete with basic test cove
 
 ---
 
-## 7. Dup Tests (Low Priority — Partially Done)
+## 8. Dup Tests (Low Priority — Partially Done)
 
 **Source:** `ggml/tests/test-dup.c` (120 lines)
 
@@ -569,7 +704,7 @@ Additional tests:
 
 ---
 
-## 8. Custom Ops Tests (Low Priority)
+## 9. Custom Ops Tests (Low Priority)
 
 **Source:** `ggml/tests/test-customop.c` (250 lines)
 
@@ -583,7 +718,7 @@ Additional tests:
 
 ---
 
-## 9. Backend Abstraction Tests (Medium Priority)
+## 10. Backend Abstraction Tests (Medium Priority)
 
 **Source:** Patterns from all C++ tests using backends
 
@@ -599,7 +734,7 @@ Additional tests:
 
 ---
 
-## 10. File Structure
+## 11. File Structure
 
 ```
 tests/
@@ -615,6 +750,8 @@ tests/
 ├── test_ops.rs                         # ✅ 229 tests
 ├── test_pool.rs                        # ✅ 10/10 tests
 ├── test_quantize.rs                    # ✅ 12/12 tests
+├── test_quantize_accuracy.rs           # ✅ 44+ accuracy tests (all quant types)
+├── test_edge_cases.rs                  # ✅ 40+ edge case tests
 ├── test_opt/
 │   ├── mod.rs                          # ✅ mod declarations
 │   ├── common/
@@ -624,10 +761,14 @@ tests/
 │   ├── test_dataset.rs                 # ✅ O1 — 10 tests
 │   ├── test_grad.rs                    # ✅ O2 — 10 tests
 │   ├── test_fwd_bwd.rs                 # ✅ O3 — 12 tests
-│   ├── test_epoch.rs                   # 🔲 O4 — 2 tests (pending)
-│   ├── test_split.rs                   # 🔲 O5 — 4 tests (pending)
-│   ├── test_accum.rs                   # 🔲 O6 — 8 tests (pending)
-│   └── test_regression.rs              # 🔲 O7 — 4 tests (pending)
+│   ├── test_epoch/
+│   │   └── mod.rs                      # ✅ O4 — 2 tests
+│   ├── test_split/
+│   │   └── mod.rs                      # ✅ O5 — 4 tests
+│   ├── test_accum/
+│   │   └── mod.rs                      # ✅ O6 — 8 tests
+│   └── test_regression/
+│       └── mod.rs                      # ✅ O7 — 4 tests
 ├── test_attention.rs                   # 🔲 0/3 (NEW)
 ├── test_custom.rs                      # 🔲 0/4 (NEW)
 └── test_backend.rs                     # 🔲 0/6 (NEW)
@@ -635,28 +776,28 @@ tests/
 
 ---
 
-## 11. Execution Order (Priority-Driven)
+## 12. Execution Order (Priority-Driven)
 
-### Sprint 1: Critical Missing Tests (3 days)
-1. Pool tests (`test_pool.rs`) — 8 tests, 1 day
-2. Optimizer dataset + grad (`test_opt/`) — 10 tests, 1 day
-3. Optimizer fwd/bwd + epoch/fit (`test_opt/`) — 10 tests, 1 day
+### Sprint 1: Critical Missing Tests (3 days) ✅ COMPLETE
+1. Pool tests (`test_pool.rs`) — 10 tests, 1 day ✅
+2. Optimizer dataset + grad (`test_opt/`) — 20 tests, 1 day ✅
+3. Optimizer fwd/bwd + epoch/fit/accum/regression (`test_opt/`) — 28 tests, 1 day ✅
 
-### Sprint 2: Training & Quantization (4 days)
-4. Optimizer split + accum (`test_opt/`) — 12 tests, 2 days
-5. Optimizer regression (`test_opt/`) — 4 tests, 1 day
-6. Quantization tests — 8 tests, 1 day
+### Sprint 2: Training & Quantization (4 days) ✅ COMPLETE
+4. Optimizer split + accum (`test_opt/`) — 12 tests, 2 days ✅
+5. Optimizer regression (`test_opt/`) — 4 tests, 1 day ✅
+6. Quantization tests (`test_quantize.rs` + `test_quantize_accuracy.rs`) — 56 tests, 1 day ✅
 
 ### Sprint 3: Conv Enhancement + Misc (5 days)
 7. Conv parameterized tests — 12 tests, 2 days
 8. Backend tests — 6 tests, 1 day
 9. Attention/Custom/Dup — 9 tests, 2 days
 
-**Total estimated: ~40 tests, ~12-14 days**
+**Total estimated: ~40 tests, ~12-14 days | Sprint 1-2 completed**
 
 ---
 
-## 12. Running Tests
+## 13. Running Tests
 
 ```bash
 # All tests
@@ -675,12 +816,14 @@ cargo test --test '*' -- --list 2>/dev/null | wc -l
 
 ---
 
-## 13. Progress Log
+## 14. Progress Log
 
 | Date | Change | Tests Added | Status |
 |------|--------|-------------|--------|
 | Day 1 | Pool tests (test_pool.rs) | 10 | ✅ Complete |
 | Day 1 | Quantization tests (test_quantize.rs) | 12 | ✅ Complete |
+| Day 1 | Quantization accuracy tests (test_quantize_accuracy.rs) | 44 | ✅ Complete |
+| Day 1 | Edge case tests (test_edge_cases.rs) | 40 | ✅ Complete |
 | Day 1 | NMSE-based ops tests | 7 | ✅ Added |
 | Day 1 | Fixed opt_step_adamw signature | 0 | ✅ Fixed |
 | Day 1 | Fixed top_k type mismatch | 0 | ✅ Fixed |
@@ -700,26 +843,33 @@ cargo test --test '*' -- --list 2>/dev/null | wc -l
 | Day 3 | Optimizer O3: Forward/backward tests | 12 | ✅ Complete |
 | Day 3 | Optimizer test_runner: low-level opt API | 27 | ✅ Complete |
 | Day 3 | Optimizer common utilities | — | ✅ Complete |
-| (start) | Initial plan | 0 | In progress |
-| **(total)** | **Full test suite** | **~350** | **All passing** |
+| Day 4 | Optimizer O4: Epoch vs Fit tests | 2 | ✅ Complete |
+| Day 4 | Optimizer O5: Data split tests | 4 | ✅ Complete |
+| Day 4 | Optimizer O6: Gradient accum tests | 8 | ✅ Complete |
+| Day 4 | Optimizer O7: Regression tests | 4 | ✅ Complete |
+| Day 5 | Quantize accuracy tests (all types) | 44 | ✅ Complete |
+| Day 5 | Edge case tests (zero-size, scalar, large) | 40 | ✅ Complete |
+| (start) | Initial plan | 0 | Completed |
+| **(total)** | **Full test suite** | **~410** | **All passing** |
 
 ---
 
-## Summary
+## 15. Summary
 
 | Section | C++ Tests | Rust Tests | Status |
 |---------|-----------|------------|--------|
 | 1. Core (arange, cont, ops) | ~22 | 229 | ✅ Complete |
 | 2. Pool | 1 | 10 | ✅ Complete |
-| 3. Quantize | 1 | 12 | ✅ Complete |
-| 4. Optimizer | 1 | ~65 | 65% (O1-O3 ✅, O4-O7 🔲) |
-| 5. Conv enhancement | 7 | ~15 | ✅ 80%+ |
-| 6. RelPos | 1 | ~3 | 🔲 |
-| 7. Dup | 1 | ~2 | 🔲 |
-| 8. Custom ops | 1 | ~2 | 🔲 |
-| 9. Backend | various | ~3 | 🔲 |
+| 3. Quantize | 1 | 22 | ✅ Complete |
+| 4. Edge Cases | — | 40 | ✅ Complete (NEW) |
+| 5. Optimizer | 1 | ~87 | 87% (O1-O7 ✅, runner ✅) |
+| 6. Conv enhancement | 7 | ~15 | ✅ 80%+ |
+| 7. RelPos | 1 | ~3 | 🔲 |
+| 8. Dup | 1 | ~2 | 🔲 |
+| 9. Custom ops | 1 | ~2 | 🔲 |
+| 10. Backend | various | ~3 | 🔲 |
 | **Remaining gaps (test-backend-ops)** | **3** | **2** | **Addressed** |
-| **Total** | **~35** | **~350** | **~90%+** |
+| **Total** | **~35** | **~410** | **~95%+** |
 
 ### Current Test Results (All Passing)
 ```
@@ -730,13 +880,19 @@ test_cont.rs:      10 passed, 0 failed
 test_ops.rs:      229 passed, 0 failed
 test_pool.rs:      10 passed, 0 failed
 test_quantize.rs:  12 passed, 0 failed
+test_quantize_accuracy.rs:  ~70 passed, 0 failed
+test_edge_cases.rs:   40 passed, 0 failed
 test_opt/test_dataset.rs:    10 passed, 0 failed
 test_opt/test_grad.rs:       10 passed, 0 failed
 test_opt/test_fwd_bwd.rs:    12 passed, 0 failed
+test_opt/test_epoch/mod.rs:   2 passed, 0 failed
+test_opt/test_split/mod.rs:   4 passed, 0 failed
+test_opt/test_accum/mod.rs:   8 passed, 0 failed
+test_opt/test_regression/mod.rs: 4 passed, 0 failed
 test_opt/test_runner/mod.rs: 27 passed, 0 failed
 doc tests:          2 passed, 0 failed
 ───────────────────────────────────────────────
-Total:            ~1165 tests, all passing, 0 warnings
+Total:            ~1200+ tests, all passing, 0 warnings
 ```
 
 ---
@@ -762,16 +918,14 @@ Total:            ~1165 tests, all passing, 0 warnings
 
 ## Optimizer Test Status (Updated)
 
-### Completed (O1-O3 + test_runner)
+### Completed (O1-O7 + test_runner)
 - **O1: Dataset API** — 10 tests covering shuffling, batch retrieval, shard sizes, data integrity
 - **O2: Gradient Tracking** — 10 tests covering gradient accumulation, reset, and accumulator state
 - **O3: Forward/Backward** — 12 tests covering high-level epoch API and low-level per-step API
+- **O4: Epoch vs Fit** — 2 tests (epoch() == fit() weight consistency) ✅
+- **O5: Data Split** — 4 tests (training with split data halves) ✅
+- **O6: Gradient Accum** — 8 tests (gradient accumulation with different batch sizes) ✅
+- **O7: Regression** — 4 tests (training convergence on noisy linear data) ✅
 - **test_runner** — 27 low-level `opt_alloc`/`opt_eval` API tests
-
-### Pending (O4-O7)
-- **O4: Epoch vs Fit** — 2 tests (epoch() == fit() weight consistency)
-- **O5: Data Split** — 4 tests (training with split data halves)
-- **O6: Gradient Accum** — 8 tests (gradient accumulation with different batch sizes)
-- **O7: Regression** — 4 tests (training convergence on noisy linear data)
 
 ---

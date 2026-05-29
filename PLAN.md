@@ -35,8 +35,8 @@ Port Remaining ggml C++ Code to Rust
 | HBM support | 6 | 6 | 100% ✅ |
 | Repack operations | 8 | 8 | 100% ✅ |
 | Traits (tensor analysis) | 3 | 3 | 100% ✅ |
-| Optimizer runner (OptState) | 10 | 12 | 83% 🔲 |
-| **PLAN tasks completed** | **~133** | **~180** | **~74%** |
+| Optimizer runner (OptState) | 12 | 12 | 100% ✅ |
+| **PLAN tasks completed** | **~137** | **~180** | **~76%** |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -303,7 +303,8 @@ Port Remaining ggml C++ Code to Rust
   - Added `Default` impls for BlockIQ1S, BlockIQ2XXS, BlockIQ2XS, BlockIQ2S, BlockIQ3XXS, BlockIQ3S, BlockIQ4XS, BlockTQ1_0, BlockTQ2_0, BlockNVFP4
 
 #### 10.2 Performance Benchmarks
-- [x] **Repack performance** — comprehensive criterion benchmarks (20+ benchmarks) for repack overhead, matmul layouts, end-to-end dispatch (*in `repack/` tests*)
+- [x] **Quantized matmul benchmarks** — `benches/quantized_matmul.rs` — Q4_K/Q5_K/Q6_K/Q2_K repack overhead, matmul (8x8/4x8 layouts), GEMV paths, multisize scaling, cache performance, IQ4_NL/MXFP4 repack (20+ benchmarks)
+- [x] **Repack performance** — comprehensive criterion benchmarks for repack overhead, matmul layouts, end-to-end dispatch (*in `repack/` tests*)
 - [x] **Matmul benchmarks** — `benches/matmul.rs` — f32 matmul scaling, transpose, A*B^T, batched, small matrix edge cases, K-dimension sweep
 - [x] **Operation benchmarks** — `benches/ops_throughput.rs` — unary activations (15 ops), binary ops (6 ops), reductions (3 ops), normalization (3 ops), dimension scaling
 - [x] **Memory benchmarks** — `benches/memory.rs` — tensor creation overhead, data copy throughput, buffer allocation patterns, cache boundary effects, tensor view overhead
