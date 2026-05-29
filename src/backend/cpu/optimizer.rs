@@ -240,8 +240,8 @@ fn execute_opt_step_sgd_f32(
     let param_data = unsafe { std::slice::from_raw_parts_mut(param.data as *mut f32, nelements) };
     let grad_data = unsafe { std::slice::from_raw_parts(grad.data as *const f32, nelements) };
 
-    for i in 0..nelements {
-        param_data[i] = param_data[i] * keep - alpha * grad_data[i];
+    for (p, g) in param_data.iter_mut().zip(grad_data.iter()) {
+        *p = *p * keep - alpha * g;
     }
 }
 

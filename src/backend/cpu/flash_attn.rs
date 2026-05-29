@@ -221,8 +221,8 @@ pub fn flash_attn_ext_one_chunk_f32(
             ms = (mold - m).exp();
 
             // V = V * exp(Mold - M)
-            for d in v_start..v_end {
-                vkq32[d] *= ms;
+            for val in vkq32[v_start..v_end].iter_mut() {
+                *val *= ms;
             }
         } else {
             // No new maximum
@@ -230,8 +230,8 @@ pub fn flash_attn_ext_one_chunk_f32(
         }
 
         // V += v * exp(s_val - M)
-        for d in v_start..v_end {
-            vkq32[d] += v_row[d - v_start] * vs;
+        for (d, val) in vkq32[v_start..v_end].iter_mut().enumerate() {
+            *val += v_row[d] * vs;
         }
 
         s = s * ms + vs;
@@ -524,7 +524,7 @@ pub fn execute_flash_attn_multi_head(
     // Clear destination for this thread's head range
     let head_per_thread = (total_heads + nth as i64 - 1) / nth as i64;
     let head_start = (ith as i64) * head_per_thread;
-    let head_end = (head_start + head_per_thread).min(total_heads as i64);
+    let head_end = (head_start + head_per_thread).min(total_heads);
 
     // Clear outputs
     for head_idx in head_start..head_end {
@@ -603,13 +603,13 @@ pub fn execute_flash_attn_multi_head(
                     m = s_val;
                     let ms = (mold - m).exp();
                     // Scale existing sum
-                    for d in 0..dv as usize {
-                        v_sum[d] *= ms;
+                    for val in v_sum.iter_mut().take(dv as usize) {
+                        *val *= ms;
                     }
-                    s = s * ms;
+                    s *= ms;
                     // Add new V
-                    for d in 0..dv as usize {
-                        v_sum[d] += v_row[d];
+                    for (d, val) in v_sum.iter_mut().enumerate().take(dv as usize) {
+                        *val += v_row[d];
                     }
                     s += 1.0;
                 } else if s_val != f32::NEG_INFINITY {
@@ -689,7 +689,7 @@ pub fn execute_flash_attn_back(
     let total_heads = n_head * n_batch;
     let head_per_thread = (total_heads + nth as i64 - 1) / nth as i64;
     let head_start = (ith as i64) * head_per_thread;
-    let head_end = (head_start + head_per_thread).min(total_heads as i64);
+    let head_end = (head_start + head_per_thread).min(total_heads);
 
     for head_idx in head_start..head_end {
         let batch_idx = head_idx / n_head;
@@ -825,8 +825,8 @@ fn dot_product_f32(n: usize, x: &[f32], y: &[f32]) -> f32 {
 #[allow(dead_code)]
 fn scale_slice_f32(data: &mut [f32], scalar: f32, n: usize) {
     let len = n.min(data.len());
-    for i in 0..len {
-        data[i] *= scalar;
+    for d in data.iter_mut().take(len) {
+        *d *= scalar;
     }
 }
 
@@ -1045,7 +1045,7 @@ mod tests {
         assert!((builder.scale - expected_scale).abs() < 0.0001);
         assert_eq!(builder.max_bias, 0.0);
         assert_eq!(builder.logit_softcap, 0.0);
-        assert_eq!(builder.use_tiled, false);
+        assert!(!builder.use_tiled);
 
         // Test builder fluent interface
         let builder = builder

@@ -50,15 +50,15 @@ pub fn par_matmul_transpose_f32(
     let m = a_ne[1] as usize;
     let n = b_ne[1] as usize;
 
-    for idx in 0..m * n {
+    for (idx, c_val) in c.iter_mut().enumerate().take(m * n) {
         let i = idx / n;
         let j = idx % n;
 
         let mut sum = 0.0;
         for l in 0..k {
-            sum += a[(l as usize) * m + (i as usize)] * b[(l as usize) * n + (j as usize)];
+            sum += a[l * m + i] * b[l * n + j];
         }
-        c[idx] = sum;
+        *c_val = sum;
     }
 }
 

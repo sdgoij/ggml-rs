@@ -346,8 +346,8 @@ impl BlockQ8_0 {
     /// Dequantize block to f32 output array
     pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
         let d = crate::Fp16(self.d).to_f32();
-        for j in 0..256 {
-            dst[j] = (self.qs[j] as f32) * d;
+        for (j, &q) in self.qs.iter().enumerate() {
+            dst[j] = (q as f32) * d;
         }
     }
 
@@ -403,8 +403,8 @@ impl BlockQ8_1 {
         let d = crate::Fp16(self.d).to_f32();
         let _m = crate::Fp16(self.min).to_f32();
         // Q8_1 uses min/d scaling similar to Q4_1 but with 256 values
-        for j in 0..256 {
-            dst[j] = (self.qs[j] as f32) * d;
+        for (j, &q) in self.qs.iter().enumerate() {
+            dst[j] = (q as f32) * d;
         }
     }
 
@@ -580,8 +580,8 @@ impl BlockQ2_K {
         let q4scale = 15.0;
         if max_scale > 0.0 {
             let iscale = q4scale / max_scale;
-            for j in 0..NG.min(12) {
-                let l = (iscale * scales[j] + 0.5).floor() as i32;
+            for (j, &s) in scales.iter().enumerate().take(NG.min(12)) {
+                let l = (iscale * s + 0.5).floor() as i32;
                 result.s[j] = (l.min(15)) as u8;
             }
             result.d = crate::Fp16::from_f32(max_scale / q4scale).0;
@@ -589,8 +589,8 @@ impl BlockQ2_K {
 
         if max_min > 0.0 {
             let iscale = q4scale / max_min;
-            for j in 0..4 {
-                let l = (iscale * mins[j] + 0.5).floor() as i32;
+            for (j, &m) in mins.iter().enumerate() {
+                let l = (iscale * m + 0.5).floor() as i32;
                 let idx = j + 8;
                 if idx < 12 {
                     result.s[idx] = ((l.min(15)) as u8) << 4;
@@ -614,7 +614,7 @@ impl BlockQ2_K {
             }
             for ii in 0..16 {
                 let l_val = ((src[16 * j + ii] + dm_group) / d_group + 0.5).floor() as i32;
-                l_arr[16 * j + ii] = (l_val.max(0).min(3)) as i8;
+                l_arr[16 * j + ii] = (l_val.clamp(0, 3)) as i8;
             }
         }
 
@@ -711,9 +711,9 @@ impl BlockQ3_K {
         // Compute scales
         if max_scale > 0.0 {
             let iscale = -32.0 / max_scale;
-            for j in 0..NG {
-                let l = (iscale * scales[j] + 0.5).floor() as i32;
-                let l = (l.max(-32).min(31)) as i8 + 32;
+            for (j, &s) in scales.iter().enumerate() {
+                let l = (iscale * s + 0.5).floor() as i32;
+                let l = (l.clamp(-32, 31)) as i8 + 32;
                 if j < 8 {
                     result.scales[j] = l as u8 & 0xF;
                 } else {
@@ -739,7 +739,7 @@ impl BlockQ3_K {
             }
             for ii in 0..16 {
                 let l_val = ((src[16 * j + ii] / d) + 0.5).floor() as i32;
-                l_arr[16 * j + ii] = (l_val.max(-4).min(3)) as i8 + 4;
+                l_arr[16 * j + ii] = (l_val.clamp(-4, 3)) as i8 + 4;
             }
         }
 
@@ -747,8 +747,10 @@ impl BlockQ3_K {
         let mut hmask = [0u8; QK_K / 8];
         let mut m = 0usize;
         let mut hm = 1u8;
+        #[allow(clippy::needless_range_loop)]
         for j in 0..QK_K {
-            if l_arr[j] > 3 {
+            let val = l_arr[j];
+            if val > 3 {
                 hmask[m] |= hm;
                 l_arr[j] -= 4;
             }
@@ -769,10 +771,7 @@ impl BlockQ3_K {
             }
         }
 
-        // Copy hmask to hmask field
-        for j in 0..QK_K / 8 {
-            result.hmask[j] = hmask[j];
-        }
+        result.hmask[0..QK_K / 8].copy_from_slice(&hmask[0..QK_K / 8]);
 
         result
     }
@@ -885,8 +884,8 @@ impl BlockQ4_K {
                 result.scales[j] = ls;
                 result.scales[j + 4] = lm;
             } else {
-                let high_ls = (ls >> 4) as u8;
-                let high_lm = (lm >> 4) as u8;
+                let high_ls = ls >> 4;
+                let high_lm = lm >> 4;
                 result.scales[j + 4] = (ls & 0xF) | (lm & 0xF) << 4;
                 result.scales[j - 4] |= high_ls << 6;
                 result.scales[j] |= high_lm << 6;
@@ -922,7 +921,7 @@ impl BlockQ4_K {
             }
             for ii in 0..32 {
                 let l_val = ((src[32 * j + ii] + dm) / dd + 0.5).floor() as i32;
-                l_arr[32 * j + ii] = (l_val.max(0).min(15)) as u8;
+                l_arr[32 * j + ii] = (l_val.clamp(0, 15)) as u8;
             }
         }
 
@@ -1049,8 +1048,8 @@ impl BlockQ5_K {
                 result.scales[j] = ls;
                 result.scales[j + 4] = lm;
             } else {
-                let high_ls = (ls >> 4) as u8;
-                let high_lm = (lm >> 4) as u8;
+                let high_ls = ls >> 4;
+                let high_lm = lm >> 4;
                 result.scales[j + 4] = (ls & 0xF) | (lm & 0xF) << 4;
                 result.scales[j - 4] |= high_ls << 6;
                 result.scales[j] |= high_lm << 6;
@@ -1086,7 +1085,7 @@ impl BlockQ5_K {
             }
             for ii in 0..32 {
                 let l_val = ((src[32 * j + ii] + dm) / dd + 0.5).floor() as i32;
-                l_arr[32 * j + ii] = (l_val.max(0).min(31)) as u8;
+                l_arr[32 * j + ii] = (l_val.clamp(0, 31)) as u8;
             }
         }
 
@@ -1147,7 +1146,7 @@ impl BlockQ6_K {
         // Simplified: use d as primary scale
         for j in 0..32 {
             let q1 = (self.ql[j] as i8) & 0xF;
-            let q1h = ((self.qh[j] as i8) >> 0) & 3;
+            let q1h = (self.qh[j] as i8) & 3;
             dst[j] = ((q1 | (q1h << 4)) as i32 as f32 - 32.0) * d;
             let q2 = (self.ql[j + 32] as i8) & 0xF;
             let q2h = ((self.qh[j] as i8) >> 2) & 3;
@@ -1211,9 +1210,9 @@ impl BlockQ6_K {
             let iscale = -128.0 / max_scale;
             result.d = crate::Fp16::from_f32(1.0 / iscale).0;
 
-            for ib in 0..NG {
-                let l = (iscale * scales[ib] + 0.5).floor() as i32;
-                result.scales[ib] = (l.min(127).max(-128)) as i8;
+            for (ib, &s) in scales.iter().enumerate() {
+                let l = (iscale * s + 0.5).floor() as i32;
+                result.scales[ib] = (l.clamp(-128, 127)) as i8;
             }
         }
 
@@ -1221,14 +1220,14 @@ impl BlockQ6_K {
 
         // Compute quantized values
         for j in 0..NG {
-            let sc = result.scales[j] as i8 as f32;
+            let sc = result.scales[j] as f32;
             let dd = _d * sc;
             if dd == 0.0 {
                 continue;
             }
             for ii in 0..16 {
                 let l_val = (src[16 * j + ii] / dd + 0.5).floor() as i32;
-                l_arr[16 * j + ii] = (l_val.max(-32).min(31)) as i8 + 32;
+                l_arr[16 * j + ii] = (l_val.clamp(-32, 31)) as i8 + 32;
             }
         }
 
@@ -1239,7 +1238,7 @@ impl BlockQ6_K {
                 let q2 = (l_arr[j + l + 32] as u8) & 0xF;
                 let q3 = (l_arr[j + l + 64] as u8) & 0xF;
                 let q4 = (l_arr[j + l + 96] as u8) & 0xF;
-                result.ql[l + 0] = q1 | (q3 << 4);
+                result.ql[l] = q1 | (q3 << 4);
                 result.ql[l + 32] = q2 | (q4 << 4);
                 result.qh[l] = ((l_arr[j + l] as u8) >> 4)
                     | (((l_arr[j + l + 32] as u8) >> 4) << 2)
@@ -1279,8 +1278,8 @@ impl BlockQ8_K {
     /// Dequantize block to f32 output array
     pub fn dequantize(&self, dst: &mut [f32; Self::N]) {
         let d = crate::Fp16(self.d).to_f32();
-        for j in 0..256 {
-            dst[j] = (self.qs[j] as f32) * d;
+        for (j, &q) in self.qs.iter().enumerate() {
+            dst[j] = (q as f32) * d;
         }
     }
 
@@ -1296,11 +1295,11 @@ impl BlockQ8_K {
         // Find absolute max and the value that produces it
         let mut max = 0.0f32;
         let mut amax = 0.0f32;
-        for j in 0..QK_K {
-            let ax = src[j].abs();
+        for &v in src.iter().take(QK_K) {
+            let ax = v.abs();
             if ax > amax {
                 amax = ax;
-                max = src[j];
+                max = v;
             }
         }
 
@@ -1317,9 +1316,9 @@ impl BlockQ8_K {
             let iscale = -127.0 / max;
             result.d = crate::Fp16::from_f32(1.0 / iscale).0;
 
-            for j in 0..QK_K {
-                let v = (src[j] * iscale + 0.5).floor() as i32;
-                result.qs[j] = (v.min(127)) as i8;
+            for (j, &v) in src.iter().enumerate().take(QK_K) {
+                let val = (v * iscale + 0.5).floor() as i32;
+                result.qs[j] = (val.min(127)) as i8;
             }
         }
 
@@ -1332,7 +1331,7 @@ impl BlockQ8_K {
 // ============================================================================
 
 /// IQ1_S quantization block (256 values)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(C)]
 pub struct BlockIQ1S {
     pub d: u16,
@@ -1348,18 +1347,6 @@ unsafe impl Zeroable for BlockIQ1S {}
 impl BlockIQ1S {
     pub const SIZE: usize = 2 + 2 + 16 + 8 + 8; // = 36
     pub const N: usize = 256;
-}
-
-impl Default for BlockIQ1S {
-    fn default() -> Self {
-        Self {
-            d: 0,
-            d_sub: 0,
-            qs: [0; 16],
-            pads: [0; 8],
-            scales: [0; 8],
-        }
-    }
 }
 
 /// IQ1_M quantization block (256 values)
@@ -1525,7 +1512,7 @@ impl Default for BlockIQ3S {
 }
 
 /// IQ4_NL (non-linear) quantization block (32 values)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(C)]
 pub struct BlockIQ4NL {
     pub d: u16,
@@ -1539,16 +1526,6 @@ unsafe impl Zeroable for BlockIQ4NL {}
 impl BlockIQ4NL {
     pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
-}
-
-impl Default for BlockIQ4NL {
-    fn default() -> Self {
-        Self {
-            d: 0,
-            padding: 0,
-            qs: [0; 32],
-        }
-    }
 }
 
 /// IQ4_XS quantization block (256 values)
@@ -1593,6 +1570,7 @@ impl Default for BlockIQ4XS {
 /// - `qh`: Upper 1 bit of quantized values (4 bytes)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
+#[derive(Default)]
 pub struct BlockIQ5K {
     pub d: u16,
     pub d_min: u16,
@@ -1607,18 +1585,6 @@ unsafe impl Zeroable for BlockIQ5K {}
 impl BlockIQ5K {
     pub const SIZE: usize = 2 + 2 + 26 + 32 + 4; // = 66
     pub const N: usize = 256;
-}
-
-impl Default for BlockIQ5K {
-    fn default() -> Self {
-        Self {
-            d: 0,
-            d_min: 0,
-            scales: [0; 26],
-            q1: [0; 32],
-            qh: [0; 4],
-        }
-    }
 }
 
 /// IQ6_S quantization block (256 values per block)
@@ -1717,12 +1683,12 @@ impl BlockQ1_0 {
 
         // Clear all bits first, then set bits for positive values
         let mut qs = [0u8; 16];
-        for j in 0..Self::N {
+        for (j, &v) in src.iter().enumerate().take(Self::N) {
             let bit_index = j;
             let byte_index = bit_index / 8;
             let bit_offset = bit_index % 8;
 
-            if src[j] >= 0.0 {
+            if v >= 0.0 {
                 qs[byte_index] |= 1 << bit_offset;
             }
         }
@@ -1741,6 +1707,7 @@ impl BlockQ1_0 {
 /// TQ1_0 quantization block
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
+#[derive(Default)]
 pub struct BlockTQ1_0 {
     pub d: u16,
     pub qs: [u8; 16],
@@ -1754,15 +1721,10 @@ impl BlockTQ1_0 {
     pub const N: usize = 32;
 }
 
-impl Default for BlockTQ1_0 {
-    fn default() -> Self {
-        Self { d: 0, qs: [0; 16] }
-    }
-}
-
 /// TQ2_0 quantization block
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
+#[derive(Default)]
 pub struct BlockTQ2_0 {
     pub d: u16,
     pub qs: [u8; 16],
@@ -1776,12 +1738,6 @@ impl BlockTQ2_0 {
     pub const N: usize = 32;
 }
 
-impl Default for BlockTQ2_0 {
-    fn default() -> Self {
-        Self { d: 0, qs: [0; 16] }
-    }
-}
-
 // ============================================================================
 // Special quantization types
 // ============================================================================
@@ -1789,6 +1745,7 @@ impl Default for BlockTQ2_0 {
 /// MXFP4 quantization block (1 block)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
+#[derive(Default)]
 pub struct BlockMXFP4 {
     pub d: u16,
     pub e: u16,
@@ -1803,19 +1760,10 @@ impl BlockMXFP4 {
     pub const N: usize = 256;
 }
 
-impl Default for BlockMXFP4 {
-    fn default() -> Self {
-        Self {
-            d: 0,
-            e: 0,
-            qs: [0; 32],
-        }
-    }
-}
-
 /// NVFP4 quantization block (4 blocks, E4M3 scale)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
+#[derive(Default)]
 pub struct BlockNVFP4 {
     pub d: u16,
     pub e: u16,
@@ -1828,16 +1776,6 @@ unsafe impl Zeroable for BlockNVFP4 {}
 impl BlockNVFP4 {
     pub const SIZE: usize = 2 + 2 + 32; // = 36
     pub const N: usize = 256;
-}
-
-impl Default for BlockNVFP4 {
-    fn default() -> Self {
-        Self {
-            d: 0,
-            e: 0,
-            qs: [0; 32],
-        }
-    }
 }
 
 // ============================================================================

@@ -28,6 +28,10 @@ const UNROLL: usize = 8;
 /// Llamafile-optimized vec_dot_f32 with AVX2 and FMA
 ///
 /// Uses aggressive loop unrolling and FMA instructions for maximum throughput.
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len()` or `y.len()`.
 #[inline]
 pub unsafe fn vec_dot_f32(x: &[f32], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len()).min(y.len());
@@ -117,8 +121,8 @@ pub unsafe fn vec_dot_f32(x: &[f32], y: &[f32], n: usize) -> f32 {
         );
 
         // Horizontal sum of partial results
-        for k in 0..8 {
-            sum = _mm256_add_ps(sum, partial[k]);
+        for &p in partial.iter() {
+            sum = _mm256_add_ps(sum, p);
         }
 
         i += LANES * UNROLL;
@@ -146,6 +150,10 @@ pub unsafe fn vec_dot_f32(x: &[f32], y: &[f32], n: usize) -> f32 {
 }
 
 /// Llamafile-optimized vec_add_f32 with AVX2
+///
+/// # Safety
+///
+/// `n` must not exceed `a.len()`, `b.len()`, or `out.len()`.
 #[inline]
 pub unsafe fn vec_add_f32(a: &[f32], b: &[f32], out: &mut [f32], n: usize) {
     let n = n.min(a.len()).min(b.len()).min(out.len());
@@ -170,6 +178,10 @@ pub unsafe fn vec_add_f32(a: &[f32], b: &[f32], out: &mut [f32], n: usize) {
 }
 
 /// Llamafile-optimized vec_scale_f32 with AVX2
+///
+/// # Safety
+///
+/// `n` must not exceed `a.len()` or `out.len()`.
 #[inline]
 pub unsafe fn vec_scale_f32(a: &[f32], s: f32, out: &mut [f32], n: usize) {
     let n = n.min(a.len()).min(out.len());
@@ -198,6 +210,10 @@ pub unsafe fn vec_scale_f32(a: &[f32], s: f32, out: &mut [f32], n: usize) {
 }
 
 /// Llamafile-optimized vec_sum_f32 with AVX2
+///
+/// # Safety
+///
+/// `n` must not exceed `a.len()`.
 #[inline]
 pub unsafe fn vec_sum_f32(a: &[f32], n: usize) -> f32 {
     let n = n.min(a.len());
@@ -243,6 +259,10 @@ pub unsafe fn vec_sum_f32(a: &[f32], n: usize) -> f32 {
 // ============================================================================
 
 /// Llamafile-optimized Q4_0 vec_dot with AVX2
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len() / 18` or `y.len() / 32`.
 pub unsafe fn vec_dot_q4_0_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / 18).min(y.len() / 32);
     if n == 0 {
@@ -269,42 +289,42 @@ pub unsafe fn vec_dot_q4_0_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
                 x[q_idx] & 0x0F
             } else {
                 (x[q_idx] >> 4) & 0x0F
-            } as u8;
+            };
             let q1 = if (i + 1) % 2 == 0 {
                 x[q_idx + 1] & 0x0F
             } else {
                 (x[q_idx + 1] >> 4) & 0x0F
-            } as u8;
+            };
             let q2 = if (i + 2) % 2 == 0 {
                 x[q_idx + 2] & 0x0F
             } else {
                 (x[q_idx + 2] >> 4) & 0x0F
-            } as u8;
+            };
             let q3 = if (i + 3) % 2 == 0 {
                 x[q_idx + 3] & 0x0F
             } else {
                 (x[q_idx + 3] >> 4) & 0x0F
-            } as u8;
+            };
             let q4 = if (i + 4) % 2 == 0 {
                 x[q_idx + 4] & 0x0F
             } else {
                 (x[q_idx + 4] >> 4) & 0x0F
-            } as u8;
+            };
             let q5 = if (i + 5) % 2 == 0 {
                 x[q_idx + 5] & 0x0F
             } else {
                 (x[q_idx + 5] >> 4) & 0x0F
-            } as u8;
+            };
             let q6 = if (i + 6) % 2 == 0 {
                 x[q_idx + 6] & 0x0F
             } else {
                 (x[q_idx + 6] >> 4) & 0x0F
-            } as u8;
+            };
             let q7 = if (i + 7) % 2 == 0 {
                 x[q_idx + 7] & 0x0F
             } else {
                 (x[q_idx + 7] >> 4) & 0x0F
-            } as u8;
+            };
 
             // Convert to signed values (Q4_0: actual = scale * (q - 8))
             let q_vals = [
@@ -336,6 +356,10 @@ pub unsafe fn vec_dot_q4_0_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
 }
 
 /// Llamafile-optimized Q8_0 vec_dot with AVX2
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len() / 34` or `y.len() / 32`.
 pub unsafe fn vec_dot_q8_0_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / 34).min(y.len() / 32);
     if n == 0 {

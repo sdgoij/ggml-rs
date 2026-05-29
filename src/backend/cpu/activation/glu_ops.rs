@@ -30,26 +30,27 @@ fn execute_glu_f32(dst: &mut crate::Tensor, op: GLUOp, src: &crate::Tensor) {
 
     // GLU splits along dimension -1 (last dimension)
     let split_dim = n_dims - 1;
-    let split_size = src.ne[split_dim as usize] / 2;
-    let batch_size = src.nelements() as usize / (src.ne[split_dim as usize] as usize);
+    let split_size = src.ne[split_dim] / 2;
+    let batch_size = src.nelements() as usize / src.ne[split_dim] as usize;
     let chunk_size = split_size as usize;
 
     for b in 0..batch_size {
-        let base = b * (src.ne[split_dim as usize] as usize);
+        let base = b * src.ne[split_dim] as usize;
 
         let left = &src_data[base..base + chunk_size];
         let right = &src_data[base + chunk_size..base + 2 * chunk_size];
+        let dst = &mut dst_data[b * chunk_size..b * chunk_size + chunk_size];
 
-        for i in 0..chunk_size {
+        for (d, (l, r)) in dst.iter_mut().zip(left.iter().zip(right.iter())) {
             let val = match op {
-                GLUOp::REGLU => relu(left[i]) * sigmoid(right[i]),
-                GLUOp::GEGLU => gelu_approx(left[i]) * sigmoid(right[i]),
-                GLUOp::SWIGLU => silu(left[i]) * sigmoid(right[i]),
-                GLUOp::SWIGLUOAI => silu(left[i]) * sigmoid(right[i]),
-                GLUOp::GEGLUERF => gelu_erf(left[i]) * sigmoid(right[i]),
-                GLUOp::GEGLUQuick => gelu_quick(left[i]) * sigmoid(right[i]),
+                GLUOp::REGLU => relu(*l) * sigmoid(*r),
+                GLUOp::GEGLU => gelu_approx(*l) * sigmoid(*r),
+                GLUOp::SWIGLU => silu(*l) * sigmoid(*r),
+                GLUOp::SWIGLUOAI => silu(*l) * sigmoid(*r),
+                GLUOp::GEGLUERF => gelu_erf(*l) * sigmoid(*r),
+                GLUOp::GEGLUQuick => gelu_quick(*l) * sigmoid(*r),
             };
-            dst_data[b * chunk_size + i] = val;
+            *d = val;
         }
     }
 }
@@ -67,14 +68,15 @@ fn execute_glu_f16(dst: &mut crate::Tensor, op: GLUOp, src: &crate::Tensor) {
     }
 
     let split_dim = n_dims - 1;
-    let split_size = src.ne[split_dim as usize] / 2;
-    let batch_size = src.nelements() as usize / (src.ne[split_dim as usize] as usize);
+    let split_size = src.ne[split_dim] / 2;
+    let batch_size = src.nelements() as usize / (src.ne[split_dim] as usize);
     let chunk_size = split_size as usize;
 
     for b in 0..batch_size {
-        let base = b * src.ne[split_dim as usize] as usize;
+        let base = b * (src.ne[split_dim] as usize);
+        let dst = &mut dst_data[b * chunk_size..b * chunk_size + chunk_size];
 
-        for i in 0..chunk_size {
+        for (i, d) in (0..chunk_size).zip(dst.iter_mut()) {
             let left_val = Fp16(src_data[base + i]).to_f32();
             let right_val = Fp16(src_data[base + chunk_size + i]).to_f32();
 
@@ -87,7 +89,7 @@ fn execute_glu_f16(dst: &mut crate::Tensor, op: GLUOp, src: &crate::Tensor) {
                 GLUOp::GEGLUQuick => gelu_quick_f16(left_val) * sigmoid_f16(right_val),
             };
 
-            dst_data[b * chunk_size + i] = Fp16::from_f32(val).0;
+            *d = Fp16::from_f32(val).0;
         }
     }
 }
@@ -105,14 +107,15 @@ fn execute_glu_bf16(dst: &mut crate::Tensor, op: GLUOp, src: &crate::Tensor) {
     }
 
     let split_dim = n_dims - 1;
-    let split_size = src.ne[split_dim as usize] / 2;
-    let batch_size = src.nelements() as usize / (src.ne[split_dim as usize] as usize);
+    let split_size = src.ne[split_dim] / 2;
+    let batch_size = src.nelements() as usize / (src.ne[split_dim] as usize);
     let chunk_size = split_size as usize;
 
     for b in 0..batch_size {
-        let base = b * src.ne[split_dim as usize] as usize;
+        let base = b * src.ne[split_dim] as usize;
+        let dst = &mut dst_data[b * chunk_size..b * chunk_size + chunk_size];
 
-        for i in 0..chunk_size {
+        for (i, d) in (0..chunk_size).zip(dst.iter_mut()) {
             let left_val = crate::Bf16 {
                 bits: src_data[base + i],
             }
@@ -131,7 +134,7 @@ fn execute_glu_bf16(dst: &mut crate::Tensor, op: GLUOp, src: &crate::Tensor) {
                 GLUOp::GEGLUQuick => gelu_quick_f16(left_val) * sigmoid_f16(right_val),
             };
 
-            dst_data[b * chunk_size + i] = crate::Bf16::from_f32(val).bits;
+            *d = crate::Bf16::from_f32(val).bits;
         }
     }
 }
@@ -172,7 +175,7 @@ fn silu_f16(x: f32) -> f32 {
 }
 
 fn gelu_approx(x: f32) -> f32 {
-    0.5 * x * (1.0 + (x * 0.7978845608 * (x + 0.044715 * x * x * x)).tanh())
+    0.5 * x * (1.0 + (x * 0.797_884_6 * (x + 0.044715 * x * x * x)).tanh())
 }
 
 fn gelu_approx_f16(x: f32) -> f32 {
@@ -180,7 +183,7 @@ fn gelu_approx_f16(x: f32) -> f32 {
 }
 
 fn gelu_erf(x: f32) -> f32 {
-    0.5 * x * (1.0 + (x * 0.7978845608 * (x + 0.044715 * x * x * x)).tanh())
+    gelu_approx(x)
 }
 
 fn gelu_erf_f16(x: f32) -> f32 {
@@ -228,12 +231,12 @@ fn execute_glu_back_f32(tensor: &mut crate::Tensor, op: GLUOp, src: &crate::Tens
 
     // GLU splits along dimension -1 (last dimension)
     let split_dim = n_dims - 1;
-    let split_size = src.ne[split_dim as usize] / 2;
-    let batch_size = src.nelements() as usize / (src.ne[split_dim as usize] as usize);
+    let split_size = src.ne[split_dim] / 2;
+    let batch_size = src.nelements() as usize / src.ne[split_dim] as usize;
     let chunk_size = split_size as usize;
 
     for b in 0..batch_size {
-        let base = b * (src.ne[split_dim as usize] as usize);
+        let base = b * src.ne[split_dim] as usize;
 
         let left = &src_data[base..base + chunk_size];
         let right = &src_data[base + chunk_size..base + 2 * chunk_size];
@@ -305,12 +308,12 @@ fn execute_glu_back_f16(tensor: &mut crate::Tensor, op: GLUOp, src: &crate::Tens
     }
 
     let split_dim = n_dims - 1;
-    let split_size = src.ne[split_dim as usize] / 2;
-    let batch_size = src.nelements() as usize / (src.ne[split_dim as usize] as usize);
+    let split_size = src.ne[split_dim] / 2;
+    let batch_size = src.nelements() as usize / (src.ne[split_dim] as usize);
     let chunk_size = split_size as usize;
 
     for b in 0..batch_size {
-        let base = b * src.ne[split_dim as usize] as usize;
+        let base = b * src.ne[split_dim] as usize;
 
         for i in 0..chunk_size {
             let left_val = Fp16(src_data[base + i]).to_f32();
@@ -372,12 +375,12 @@ fn execute_glu_back_bf16(tensor: &mut crate::Tensor, op: GLUOp, src: &crate::Ten
     }
 
     let split_dim = n_dims - 1;
-    let split_size = src.ne[split_dim as usize] / 2;
-    let batch_size = src.nelements() as usize / (src.ne[split_dim as usize] as usize);
+    let split_size = src.ne[split_dim] / 2;
+    let batch_size = src.nelements() as usize / (src.ne[split_dim] as usize);
     let chunk_size = split_size as usize;
 
     for b in 0..batch_size {
-        let base = b * src.ne[split_dim as usize] as usize;
+        let base = b * src.ne[split_dim] as usize;
 
         for i in 0..chunk_size {
             let left_val = crate::Bf16 {
@@ -466,7 +469,7 @@ fn relu_deriv(_x: f32) -> f32 {
 /// Derivative of GELU (approximate): using tanh approximation
 fn gelu_approx_deriv(x: f32) -> f32 {
     // Derivative of: 0.5 * x * (1 + tanh(0.7978845608 * (x + 0.044715 * x^3)))
-    let c = 0.7978845608;
+    let c = 0.797_884_6;
     let k = 0.044715;
     let inner = c * (x + k * x * x * x);
     let tanh_out = inner.tanh();
@@ -480,16 +483,16 @@ fn erf_approx(x: f32) -> f32 {
     let sign = if x >= 0.0 { 1.0 } else { -1.0 };
     let abs_x = x.abs();
     let t = 1.0 / (1.0 + 0.3275911 * abs_x);
-    let tmp = 1.0 - (((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t
-        + 0.254829592 * t;
+    let tmp = 1.0 - (((1.061_405_4 * t - 1.453_152_1) * t + 1.421_413_8) * t - 0.284_496_72) * t
+        + 0.254_829_6 * t;
     sign * (1.0 - tmp * (-abs_x * abs_x).exp())
 }
 
 /// Derivative of GELU (ERF approximation): using erf
 fn gelu_erf_deriv(x: f32) -> f32 {
     // Derivative of: 0.5 * x * (1 + erf(x / sqrt(2)))
-    let scale = 0.7071067811865476; // 1/sqrt(2)
-    let inv_sqrt_pi = 1.1283791670955126; // 2/sqrt(pi)
+    let scale = std::f32::consts::FRAC_1_SQRT_2;
+    let inv_sqrt_pi = std::f32::consts::FRAC_2_SQRT_PI;
     let pdf_x = (-(x * scale).powi(2)).exp() * scale * inv_sqrt_pi;
     0.5 * (1.0 + erf_approx(x)) + 0.5 * x * pdf_x
 }
@@ -514,15 +517,20 @@ fn silu_deriv(x: f32) -> f32 {
 /// Compute GLU operation for a single row
 pub fn compute_glu_row(src_left: &[f32], src_right: &[f32], dst: &mut [f32], op: GLUOp) {
     let n = src_left.len().min(src_right.len()).min(dst.len());
-    for i in 0..n {
-        dst[i] = match op {
-            GLUOp::REGLU => relu(src_left[i]) * sigmoid(src_right[i]),
-            GLUOp::GEGLU => gelu_approx(src_left[i]) * sigmoid(src_right[i]),
-            GLUOp::SWIGLU => silu(src_left[i]) * sigmoid(src_right[i]),
-            GLUOp::SWIGLUOAI => silu(src_left[i]) * sigmoid(src_right[i]),
-            GLUOp::GEGLUERF => gelu_erf(src_left[i]) * sigmoid(src_right[i]),
-            GLUOp::GEGLUQuick => gelu_quick(src_left[i]) * sigmoid(src_right[i]),
+    for (d, (l, r)) in dst
+        .iter_mut()
+        .zip(src_left.iter().zip(src_right.iter()))
+        .take(n)
+    {
+        let val = match op {
+            GLUOp::REGLU => relu(*l) * sigmoid(*r),
+            GLUOp::GEGLU => gelu_approx(*l) * sigmoid(*r),
+            GLUOp::SWIGLU => silu(*l) * sigmoid(*r),
+            GLUOp::SWIGLUOAI => silu(*l) * sigmoid(*r),
+            GLUOp::GEGLUERF => gelu_erf(*l) * sigmoid(*r),
+            GLUOp::GEGLUQuick => gelu_quick(*l) * sigmoid(*r),
         };
+        *d = val;
     }
 }
 

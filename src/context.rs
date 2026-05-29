@@ -12,27 +12,27 @@ use std::ptr;
 
 /// Set tensor as input
 pub fn set_input(tensor: &mut Tensor) {
-    tensor.flags |= TensorFlags::INPUT.bits() as i32;
+    tensor.flags |= TensorFlags::INPUT.bits();
 }
 
 /// Set tensor as output
 pub fn set_output(tensor: &mut Tensor) {
-    tensor.flags |= TensorFlags::OUTPUT.bits() as i32;
+    tensor.flags |= TensorFlags::OUTPUT.bits();
 }
 
 /// Set tensor as parameter
 pub fn set_param(tensor: &mut Tensor) {
-    tensor.flags |= TensorFlags::PARAM.bits() as i32;
+    tensor.flags |= TensorFlags::PARAM.bits();
 }
 
 /// Set tensor as loss
 pub fn set_loss(tensor: &mut Tensor) {
-    tensor.flags |= TensorFlags::LOSS.bits() as i32;
+    tensor.flags |= TensorFlags::LOSS.bits();
 }
 
 /// Set tensor as compute
 pub fn set_compute(tensor: &mut Tensor) {
-    tensor.flags |= TensorFlags::COMPUTE.bits() as i32;
+    tensor.flags |= TensorFlags::COMPUTE.bits();
 }
 
 // ============================================================================
@@ -331,7 +331,7 @@ impl Context {
 
     /// Iterate over all mutable tensor pointers in the context
     pub fn tensors_mut(&mut self) -> impl Iterator<Item = *mut Tensor> + '_ {
-        self.tensors.iter().map(|&t| t as *mut Tensor)
+        self.tensors.iter().copied()
     }
 
     /// Get the total buffer size

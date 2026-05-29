@@ -253,9 +253,9 @@ fn execute_argmax_f32(dst: &mut crate::Tensor, src: &crate::Tensor, src_data: &[
         // Find index of maximum value
         let mut max_idx = 0;
         let mut max_val = row_data[0];
-        for i in 1..ne0 as usize {
-            if row_data[i] > max_val {
-                max_val = row_data[i];
+        for (i, &val) in row_data.iter().enumerate().skip(1) {
+            if val > max_val {
+                max_val = val;
                 max_idx = i;
             }
         }
@@ -297,16 +297,16 @@ fn execute_softmax_f32(dst: &mut crate::Tensor, src: &crate::Tensor, src_data: &
                     // Compute exp(x - max) and sum
                     let mut sum = 0.0;
                     let mut exps = vec![0.0f32; ne0 as usize];
-                    for i in 0..ne0 as usize {
-                        exps[i] = (row_data[i] - max_val).exp();
-                        sum += exps[i];
+                    for (e, &r) in exps.iter_mut().zip(row_data.iter()) {
+                        *e = (r - max_val).exp();
+                        sum += *e;
                     }
 
                     // Normalize
                     if sum > 0.0 {
                         let inv_sum = 1.0 / sum;
-                        for i in 0..ne0 as usize {
-                            dst_row[i] = exps[i] * inv_sum;
+                        for (d, e) in dst_row.iter_mut().zip(exps.iter()) {
+                            *d = *e * inv_sum;
                         }
                     }
                 }
@@ -340,8 +340,8 @@ pub fn execute_reduction_sum_back(dst_grad: &mut crate::Tensor, src: &crate::Ten
             0.0
         };
 
-        for i in 0..nelements {
-            dst_data[i] = grad_per_elem;
+        for d in dst_data.iter_mut() {
+            *d = grad_per_elem;
         }
     }
 }
@@ -366,8 +366,8 @@ pub fn execute_reduction_mean_back(dst_grad: &mut crate::Tensor, src: &crate::Te
             0.0
         };
 
-        for i in 0..nelements {
-            dst_data[i] = grad_data[0] * inv_n;
+        for d in dst_data.iter_mut() {
+            *d = grad_data[0] * inv_n;
         }
     }
 }
@@ -407,9 +407,9 @@ pub fn execute_reduction_argmax_back(
 
             // Find the second max for numerical stability
             let mut _second_max = f32::NEG_INFINITY;
-            for i in 0..ne0 as usize {
-                if i != max_idx && row_data[i] > _second_max {
-                    _second_max = row_data[i];
+            for (i, &val) in row_data.iter().enumerate() {
+                if i != max_idx && val > _second_max {
+                    _second_max = val;
                 }
             }
 
@@ -538,8 +538,8 @@ pub fn reduce_log_sum_exp(data: &[f32], n: usize) -> f32 {
     }
 
     let mut sum = 0.0;
-    for i in 0..len {
-        sum += (data[i] - max_val).exp();
+    for &val in data.iter().take(len) {
+        sum += (val - max_val).exp();
     }
 
     max_val + sum.ln()

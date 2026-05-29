@@ -23,6 +23,10 @@ const UNROLL: usize = 4;
 /// Llamafile-optimized vec_dot_f32 with AVX-512
 ///
 /// Leverages 512-bit registers for 16-element processing.
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len()` or `y.len()`.
 #[inline]
 pub unsafe fn vec_dot_f32(x: &[f32], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len()).min(y.len());
@@ -63,6 +67,10 @@ pub unsafe fn vec_dot_f32(x: &[f32], y: &[f32], n: usize) -> f32 {
 }
 
 /// Llamafile-optimized vec_add_f32 with AVX-512
+///
+/// # Safety
+///
+/// `n` must not exceed `a.len()`, `b.len()`, or `out.len()`.
 #[inline]
 pub unsafe fn vec_add_f32(a: &[f32], b: &[f32], out: &mut [f32], n: usize) {
     let n = n.min(a.len()).min(b.len()).min(out.len());
@@ -85,6 +93,10 @@ pub unsafe fn vec_add_f32(a: &[f32], b: &[f32], out: &mut [f32], n: usize) {
 }
 
 /// Llamafile-optimized vec_scale_f32 with AVX-512
+///
+/// # Safety
+///
+/// `n` must not exceed `a.len()` or `out.len()`.
 #[inline]
 pub unsafe fn vec_scale_f32(a: &[f32], s: f32, out: &mut [f32], n: usize) {
     let n = n.min(a.len()).min(out.len());
@@ -111,6 +123,10 @@ pub unsafe fn vec_scale_f32(a: &[f32], s: f32, out: &mut [f32], n: usize) {
 }
 
 /// Llamafile-optimized vec_sum_f32 with AVX-512
+///
+/// # Safety
+///
+/// `n` must not exceed `a.len()`.
 #[inline]
 pub unsafe fn vec_sum_f32(a: &[f32], n: usize) -> f32 {
     let n = n.min(a.len());
@@ -145,6 +161,10 @@ pub unsafe fn vec_sum_f32(a: &[f32], n: usize) -> f32 {
 // ============================================================================
 
 /// Llamafile-optimized Q8_0 vec_dot with AVX-512
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len() / 34` or `y.len() / 32`.
 pub unsafe fn vec_dot_q8_0_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / 34).min(y.len() / 32);
     if n == 0 {
@@ -162,13 +182,13 @@ pub unsafe fn vec_dot_q8_0_f32(x: &[u8], y: &[f32], n: usize) -> f32 {
         let mut sum = _mm512_setzero_ps();
 
         // Process 16 elements at a time with AVX-512
-        let mut i = 0;
+        let mut i: usize = 0;
         while i < 32 {
             let mut q_vals = [0.0f32; 16];
-            for j in 0..16 {
+            for (j, qv) in q_vals.iter_mut().enumerate() {
                 let idx = if j < 8 { j } else { j - 8 };
                 let main = (x[block_start + 2 + i + idx] as i16 - 128) as f32;
-                q_vals[j] = main;
+                *qv = main;
             }
 
             let q_vec = _mm512_loadu_ps(q_vals.as_ptr());

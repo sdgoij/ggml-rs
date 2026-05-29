@@ -437,7 +437,7 @@ pub fn backend_buffer_alloc(
     _alignment: usize,
 ) -> Option<BackendBuffer> {
     Some(BackendBuffer {
-        buft: _buft.clone(),
+        buft: *_buft,
         size: _size,
         base: std::ptr::null_mut(),
         alignment: _alignment,

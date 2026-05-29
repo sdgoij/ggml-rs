@@ -309,16 +309,18 @@ impl Bf16 {
     pub fn to_f32(self) -> f32 {
         f32::from_bits((self.bits as u32) << 16)
     }
+}
 
-    /// Perform addition
-    #[inline]
-    pub fn add(self, rhs: Self) -> Self {
+impl std::ops::Add for Bf16 {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
         Bf16::from_f32(self.to_f32() + rhs.to_f32())
     }
+}
 
-    /// Perform multiplication
-    #[inline]
-    pub fn mul(self, rhs: Self) -> Self {
+impl std::ops::Mul for Bf16 {
+    type Output = Self;
+    fn mul(self, rhs: Self) -> Self {
         Bf16::from_f32(self.to_f32() * rhs.to_f32())
     }
 }
@@ -577,10 +579,10 @@ mod tests {
         let a = Bf16::from_f32(2.0);
         let b = Bf16::from_f32(3.0);
 
-        let sum = a.add(b);
+        let sum = a + b;
         assert!((sum.to_f32() - 5.0).abs() < 0.01);
 
-        let prod = a.mul(b);
+        let prod = a * b;
         assert!((prod.to_f32() - 6.0).abs() < 0.01);
     }
 

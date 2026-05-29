@@ -407,9 +407,10 @@ fn build_forward_impl(
     graph.n_nodes += 1;
 
     // Set up next links on previous nodes for dependency tracking
-    for i in 0..n_prev {
-        if !prev_nodes[i].is_null() {
-            let prev_node = unsafe { &mut *prev_nodes[i] };
+    for prev_node_ptr in prev_nodes.iter_mut().take(n_prev) {
+        let prev_node_raw = *prev_node_ptr;
+        if !prev_node_raw.is_null() {
+            let prev_node = unsafe { &mut *prev_node_raw };
             if prev_node.n_next < MAX_SRC {
                 prev_node.next[prev_node.n_next] = node_ptr;
                 prev_node.n_next += 1;
@@ -548,10 +549,10 @@ pub fn graph_compute(graph: &mut Graph, n_threads: usize) -> Result<(), crate::S
             let node_ptr = unsafe { (*base).nodes[*node_idx] };
             let tensor_ptr = unsafe { &*node_ptr }.tensor;
 
-            let tensor = unsafe { &mut *(tensor_ptr as *mut Tensor) };
+            let tensor = unsafe { &mut *tensor_ptr };
 
             // Execute the operation for this node
-            if let Err(_) = execute_node_op(tensor) {
+            if execute_node_op(tensor).is_err() {
                 error_flag.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         });
@@ -584,7 +585,7 @@ fn execute_graph_fallback(graph: &mut Graph, n_threads: usize) -> Result<(), cra
 
         let tensor = unsafe { &mut *tensor_ptr };
 
-        if let Err(_) = execute_node_op(tensor) {
+        if execute_node_op(tensor).is_err() {
             pool.join();
             graph.modified = false;
             return Err(crate::Status::Failed);
@@ -615,9 +616,9 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
         }
 
         // Sqrt
-        Op::Sqrt => {
+        Op::Sqrt
             // Backward: dx = dy * (1 / (2 * sqrt(x)))
-            if !tensor.src[0].is_null() {
+            if !tensor.src[0].is_null() => {
                 let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
                 if !x.grad.is_null() {
                     let grad = unsafe { &mut *(tensor as *mut Tensor) };
@@ -629,12 +630,11 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                     }
                 }
             }
-        }
 
         // Log
-        Op::Log => {
+        Op::Log
             // Backward: dx = dy * (1 / x)
-            if !tensor.src[0].is_null() {
+            if !tensor.src[0].is_null() => {
                 let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
                 if !x.grad.is_null() {
                     let grad = unsafe { &mut *(tensor as *mut Tensor) };
@@ -646,12 +646,11 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                     }
                 }
             }
-        }
 
         // Sqr
-        Op::Sqr => {
+        Op::Sqr
             // Backward: dx = dy * (2 * x)
-            if !tensor.src[0].is_null() {
+            if !tensor.src[0].is_null() => {
                 let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
                 if !x.grad.is_null() {
                     let grad = unsafe { &mut *(tensor as *mut Tensor) };
@@ -663,12 +662,11 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                     }
                 }
             }
-        }
 
         // Reciprocal
-        Op::Recipro => {
+        Op::Recipro
             // Backward: dx = dy * (-1 / x^2)
-            if !tensor.src[0].is_null() {
+            if !tensor.src[0].is_null() => {
                 let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
                 if !x.grad.is_null() {
                     let grad = unsafe { &mut *(tensor as *mut Tensor) };
@@ -680,12 +678,11 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                     }
                 }
             }
-        }
 
         // Sin
-        Op::Sin => {
+        Op::Sin
             // Backward: dx = dy * cos(x)
-            if !tensor.src[0].is_null() {
+            if !tensor.src[0].is_null() => {
                 let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
                 if !x.grad.is_null() {
                     let grad = unsafe { &mut *(tensor as *mut Tensor) };
@@ -697,12 +694,11 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                     }
                 }
             }
-        }
 
         // Cos
-        Op::Cos => {
+        Op::Cos
             // Backward: dx = dy * (-sin(x))
-            if !tensor.src[0].is_null() {
+            if !tensor.src[0].is_null() => {
                 let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
                 if !x.grad.is_null() {
                     let grad = unsafe { &mut *(tensor as *mut Tensor) };
@@ -714,7 +710,6 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                     }
                 }
             }
-        }
 
         // Clamp
         Op::Clamp => {
@@ -900,9 +895,9 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
         }
 
         // Scale
-        Op::Scale => {
+        Op::Scale
             // Backward: dx0 = dy * scale
-            if !tensor.src[0].is_null() {
+            if !tensor.src[0].is_null() => {
                 let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
                 if !src.grad.is_null() {
                     let scale_val = f32::from_bits(tensor.op_params[0] as u32);
@@ -913,7 +908,6 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                     cpu::tensor_ops::scale_tensor(tensor, scale_val);
                 }
             }
-        }
 
         // Set
         Op::Set => {
@@ -928,14 +922,13 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
         }
 
         // Contiguous - need to copy data
-        Op::Cont => {
-            if !tensor.is_contiguous() {
+        Op::Cont
+            if !tensor.is_contiguous() => {
                 let t_ptr = tensor as *mut Tensor;
                 unsafe {
                     cpu::tensor_ops::dup_tensor(&mut *t_ptr, &*t_ptr);
                 }
             }
-        }
 
         // GLU operations
         Op::GLU => {
@@ -1784,7 +1777,7 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
             let src0 = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let src1 = unsafe { &*(tensor.src[1] as *mut Tensor) };
-            let n_dims = tensor.op_params[0] as i32;
+            let n_dims = tensor.op_params[0];
             let mode = tensor.op_params[1];
             let n_ctx_orig = tensor.op_params[2];
             let freq_base = f32::from_bits(tensor.op_params[3] as u32);
@@ -1828,7 +1821,7 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
             let src0 = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let src1 = unsafe { &*(tensor.src[1] as *mut Tensor) };
-            let n_dims = tensor.op_params[0] as i32;
+            let n_dims = tensor.op_params[0];
             let mode = tensor.op_params[1];
             let n_ctx_orig = tensor.op_params[2];
             let freq_base = f32::from_bits(tensor.op_params[3] as u32);
@@ -2459,18 +2452,18 @@ pub fn get_topological_layers(graph: &Graph) -> Vec<Vec<usize>> {
     let mut in_degree = vec![0usize; n];
     let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
 
-    for i in 0..n {
-        if graph.nodes[i].is_null() {
+    for (i, &node_ptr) in graph.nodes.iter().enumerate().take(n) {
+        if node_ptr.is_null() {
             continue;
         }
-        let node = unsafe { &*graph.nodes[i] };
+        let node = unsafe { &*node_ptr };
 
         // For each dependency (prev), add edge from prev -> current
         for j in 0..node.n_prev {
             if !node.prev[j].is_null() {
                 // Find the index of this prev node
-                for k in 0..n {
-                    if !graph.nodes[k].is_null() && graph.nodes[k] == node.prev[j] {
+                for (k, &prev_ptr) in graph.nodes.iter().enumerate().take(n) {
+                    if !prev_ptr.is_null() && prev_ptr == node.prev[j] {
                         adj[k].push(i);
                         in_degree[i] += 1;
                         break;
@@ -2484,8 +2477,8 @@ pub fn get_topological_layers(graph: &Graph) -> Vec<Vec<usize>> {
     let mut current_layer: Vec<usize> = Vec::new();
     let mut layers: Vec<Vec<usize>> = Vec::new();
 
-    for i in 0..n {
-        if !graph.nodes[i].is_null() && in_degree[i] == 0 {
+    for (i, &deg) in in_degree.iter().enumerate() {
+        if !graph.nodes[i].is_null() && deg == 0 {
             current_layer.push(i);
         }
     }
@@ -2511,8 +2504,8 @@ pub fn get_topological_layers(graph: &Graph) -> Vec<Vec<usize>> {
     // If we didn't process all nodes, there's a cycle — add remaining
     if remaining > 0 {
         let mut remaining_nodes = Vec::new();
-        for i in 0..n {
-            if !graph.nodes[i].is_null() && in_degree[i] > 0 {
+        for (i, &deg) in in_degree.iter().enumerate() {
+            if !graph.nodes[i].is_null() && deg > 0 {
                 remaining_nodes.push(i);
             }
         }
@@ -2538,18 +2531,18 @@ pub fn get_topological_order(graph: &Graph) -> Vec<usize> {
     let mut in_degree = vec![0usize; n];
     let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
 
-    for i in 0..n {
-        if graph.nodes[i].is_null() {
+    for (i, &node_ptr) in graph.nodes.iter().enumerate().take(n) {
+        if node_ptr.is_null() {
             continue;
         }
-        let node = unsafe { &*graph.nodes[i] };
+        let node = unsafe { &*node_ptr };
 
         // For each dependency (prev), add edge from prev -> current
         for j in 0..node.n_prev {
             if !node.prev[j].is_null() {
                 // Find the index of this prev node
-                for k in 0..n {
-                    if !graph.nodes[k].is_null() && graph.nodes[k] == node.prev[j] {
+                for (k, &prev_ptr) in graph.nodes.iter().enumerate().take(n) {
+                    if !prev_ptr.is_null() && prev_ptr == node.prev[j] {
                         adj[k].push(i);
                         in_degree[i] += 1;
                         break;
@@ -2562,8 +2555,8 @@ pub fn get_topological_order(graph: &Graph) -> Vec<usize> {
     // Kahn's algorithm: start with nodes that have in-degree 0
     // Use VecDeque for proper FIFO queue behavior
     let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-    for i in 0..n {
-        if in_degree[i] == 0 {
+    for (i, &deg) in in_degree.iter().enumerate() {
+        if deg == 0 {
             queue.push_back(i);
         }
     }
@@ -2789,23 +2782,35 @@ pub fn graph_acc_grad(dst: &mut Tensor, src: &Tensor) {
     }
 }
 
-/// Get the gradient of a tensor
-pub fn graph_get_grad(tensor: *mut Tensor) -> *mut std::ffi::c_void {
+/// Get the gradient of a tensor.
+///
+/// # Safety
+///
+/// `tensor` must be a valid pointer if non-null.
+pub unsafe fn graph_get_grad(tensor: *mut Tensor) -> *mut std::ffi::c_void {
     if tensor.is_null() {
         return std::ptr::null_mut();
     }
     unsafe { &*tensor }.grad
 }
 
-/// Set the gradient of a tensor
-pub fn graph_set_grad(tensor: *mut Tensor, grad: *mut std::ffi::c_void) {
+/// Set the gradient of a tensor.
+///
+/// # Safety
+///
+/// `tensor` must be a valid pointer if non-null.
+pub unsafe fn graph_set_grad(tensor: *mut Tensor, grad: *mut std::ffi::c_void) {
     if !tensor.is_null() {
         unsafe { &mut *tensor }.grad = grad;
     }
 }
 
-/// Create a view tensor for gradients
-pub fn graph_view_grad(tensor: *mut Tensor, offset: usize) -> *mut std::ffi::c_void {
+/// Create a view tensor for gradients.
+///
+/// # Safety
+///
+/// `tensor` must be a valid pointer with data pointing to allocated memory.
+pub unsafe fn graph_view_grad(tensor: *mut Tensor, offset: usize) -> *mut std::ffi::c_void {
     if tensor.is_null() {
         return std::ptr::null_mut();
     }
@@ -2987,9 +2992,9 @@ pub fn graph_dup(graph: &Graph) -> Result<Graph, &'static str> {
 
             // Clone source tensor pointers (shallow for sources)
             let mut new_src = [std::ptr::null_mut(); MAX_SRC];
-            for j in 0..MAX_SRC {
-                if j < tensor.src.len() && !tensor.src[j].is_null() {
-                    new_src[j] = tensor.src[j];
+            for (j, src_ptr) in tensor.src.iter().enumerate() {
+                if !src_ptr.is_null() {
+                    new_src[j] = *src_ptr;
                 }
             }
             new_tensor.src = new_src;

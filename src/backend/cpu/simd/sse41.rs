@@ -11,6 +11,10 @@ use std::arch::x86_64::*;
 // ============================================================================
 
 /// SSE4.1 vec_dot_f32 implementation
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len()` or `y.len()`.
 #[inline]
 pub unsafe fn vec_dot_f32_sse41(x: &[f32], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len()).min(y.len());
@@ -44,6 +48,10 @@ pub unsafe fn vec_dot_f32_sse41(x: &[f32], y: &[f32], n: usize) -> f32 {
 }
 
 /// SSE4.1 vec_add_f32 implementation
+///
+/// # Safety
+///
+/// `n` must not exceed `a.len()`, `b.len()`, or `out.len()`.
 #[inline]
 pub unsafe fn vec_add_f32_sse41(a: &[f32], b: &[f32], out: &mut [f32], n: usize) {
     let n = n.min(a.len()).min(b.len()).min(out.len());
@@ -64,6 +72,10 @@ pub unsafe fn vec_add_f32_sse41(a: &[f32], b: &[f32], out: &mut [f32], n: usize)
 }
 
 /// SSE4.1 vec_scale_f32 implementation
+///
+/// # Safety
+///
+/// `n` must not exceed `a.len()` or `out.len()`.
 #[inline]
 pub unsafe fn vec_scale_f32_sse41(a: &[f32], s: f32, out: &mut [f32], n: usize) {
     let n = n.min(a.len()).min(out.len());
@@ -88,6 +100,10 @@ pub unsafe fn vec_scale_f32_sse41(a: &[f32], s: f32, out: &mut [f32], n: usize) 
 }
 
 /// SSE4.1 vec_sum_f32 implementation
+///
+/// # Safety
+///
+/// `n` must not exceed `a.len()`.
 #[inline]
 pub unsafe fn vec_sum_f32_sse41(a: &[f32], n: usize) -> f32 {
     let n = n.min(a.len());
@@ -125,6 +141,10 @@ pub unsafe fn vec_sum_f32_sse41(a: &[f32], n: usize) -> f32 {
 ///
 /// Processes 4 elements (from 2 bytes of quantized data) per iteration
 /// using SSE instructions for byte unpacking and multiplication.
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len() / 18` or `y.len() / 32`.
 pub unsafe fn vec_dot_q4_0_f32_sse41(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / 18).min(y.len() / 32);
     if n == 0 {
@@ -172,6 +192,10 @@ pub unsafe fn vec_dot_q4_0_f32_sse41(x: &[u8], y: &[f32], n: usize) -> f32 {
 /// SSE4.1 vec_dot for Q8_0 quantized data with f32
 ///
 /// Processes 16 quantized values (16 bytes) per iteration using SSE.
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len() / 258` or `y.len() / 256`.
 pub unsafe fn vec_dot_q8_0_f32_sse41(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / 258).min(y.len());
     if n == 0 {
@@ -214,6 +238,10 @@ const MXFP4_BLOCK_BYTES: usize = 36;
 const MXFP4_N: usize = 64;
 
 /// SSE4.1 optimized vec_dot for MXFP4 quantized data
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len() / MXFP4_BLOCK_BYTES` or `y.len() / MXFP4_N`.
 #[inline]
 pub unsafe fn vec_dot_mxfp4_f32_sse41(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / MXFP4_BLOCK_BYTES).min(y.len() / MXFP4_N);
@@ -252,6 +280,10 @@ const NVFP4_BLOCK_BYTES: usize = 36;
 const NVFP4_N: usize = 64;
 
 /// SSE4.1 optimized vec_dot for NVFP4 quantized data
+///
+/// # Safety
+///
+/// `n` must not exceed `x.len() / NVFP4_BLOCK_BYTES` or `y.len() / NVFP4_N`.
 #[inline]
 pub unsafe fn vec_dot_nvfp4_f32_sse41(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / NVFP4_BLOCK_BYTES).min(y.len() / NVFP4_N);

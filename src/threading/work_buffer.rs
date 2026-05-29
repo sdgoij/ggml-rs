@@ -76,8 +76,8 @@ impl WorkBufferManager {
     /// Create a new work buffer manager
     pub fn new(default_element_size: usize, default_n_elements: usize) -> Self {
         Self {
-            default_element_size: default_element_size,
-            default_n_elements: default_n_elements,
+            default_element_size,
+            default_n_elements,
         }
     }
 

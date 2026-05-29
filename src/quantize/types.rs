@@ -308,7 +308,7 @@ impl QuantTensorInfo {
         Self {
             name: name.to_string(),
             shape: shape.to_vec(),
-            quant_type: quant_type,
+            quant_type,
             nelements,
             original_size,
             quantized_size,

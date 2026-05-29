@@ -29,8 +29,8 @@ pub fn execute_unary(dst: &mut crate::Tensor, op: UnaryOp) {
 /// Execute unary operation on F32 data
 fn execute_unary_f32(data: &mut [f32], op: UnaryOp) {
     let n = data.len();
-    for i in 0..n {
-        data[i] = apply_unary_op_f32(data[i], op);
+    for x in data.iter_mut().take(n) {
+        *x = apply_unary_op_f32(*x, op);
     }
 }
 
@@ -38,10 +38,10 @@ fn execute_unary_f32(data: &mut [f32], op: UnaryOp) {
 fn execute_unary_f16(tensor: &mut crate::Tensor, n: usize, op: UnaryOp) {
     let data = unsafe { std::slice::from_raw_parts_mut(tensor.data as *mut u16, n) };
 
-    for i in 0..n {
-        let val = Fp16(data[i]).to_f32();
+    for x in data.iter_mut().take(n) {
+        let val = Fp16(*x).to_f32();
         let result = apply_unary_op_f32(val, op);
-        data[i] = Fp16::from_f32(result).0;
+        *x = Fp16::from_f32(result).0;
     }
 }
 
@@ -49,10 +49,10 @@ fn execute_unary_f16(tensor: &mut crate::Tensor, n: usize, op: UnaryOp) {
 fn execute_unary_bf16(tensor: &mut crate::Tensor, n: usize, op: UnaryOp) {
     let data = unsafe { std::slice::from_raw_parts_mut(tensor.data as *mut u16, n) };
 
-    for i in 0..n {
-        let val = crate::Bf16 { bits: data[i] }.to_f32();
+    for x in data.iter_mut().take(n) {
+        let val = crate::Bf16 { bits: *x }.to_f32();
         let result = apply_unary_op_f32(val, op);
-        data[i] = crate::Bf16::from_f32(result).bits;
+        *x = crate::Bf16::from_f32(result).bits;
     }
 }
 
@@ -104,7 +104,7 @@ fn apply_unary_op_f32(x: f32, op: UnaryOp) -> f32 {
         UnaryOp::GELUQuick => gelu_quick_approx(x),
         UnaryOp::SiLU => x * sigmoid(x),
         UnaryOp::HardSwish => x * hardsigmoid(x),
-        UnaryOp::HardSigmoid => (x + 3.0).min(1.0).max(0.0) / 6.0,
+        UnaryOp::HardSigmoid => (x + 3.0).clamp(0.0, 1.0) / 6.0,
         UnaryOp::Exp => x.exp(),
         UnaryOp::ExpM1 => x.exp() - 1.0,
         UnaryOp::Softplus => {
@@ -153,7 +153,7 @@ fn silu(x: f32) -> f32 {
 
 /// Hard sigmoid
 fn hardsigmoid(x: f32) -> f32 {
-    (x + 3.0).min(1.0).max(0.0) / 6.0
+    (x + 3.0).clamp(0.0, 1.0) / 6.0
 }
 
 /// SiLU backward (for backpropagation)

@@ -133,7 +133,7 @@ impl ThreadPool {
 
         (work_range.start..work_range.end)
             .into_par_iter()
-            .fold(|| init.clone(), |acc, i| fold_fn(acc, i))
+            .fold(|| init.clone(), fold_fn)
             .reduce(|| init.clone(), combine_fn)
     }
 

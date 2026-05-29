@@ -97,6 +97,12 @@ impl CustomOp1Wrapper {
     }
 
     /// Execute the custom operation on the given tensors.
+    ///
+    /// # Safety
+    ///
+    /// `dst` and `src` must be valid pointers with lifetimes at least as long
+    /// as this call. The pointed-to memory must be properly aligned and
+    /// readable/writable as required by the custom operation.
     pub unsafe fn execute(&self, dst: *mut std::ffi::c_void, src: *const std::ffi::c_void) {
         (self.func)(dst, src, 0);
     }
@@ -126,6 +132,12 @@ impl CustomOp2Wrapper {
     }
 
     /// Execute the custom operation on the given tensors.
+    ///
+    /// # Safety
+    ///
+    /// `dst`, `src0`, and `src1` must be valid pointers with lifetimes at
+    /// least as long as this call. The pointed-to memory must be properly
+    /// aligned and readable/writable as required by the custom operation.
     pub unsafe fn execute(
         &self,
         dst: *mut std::ffi::c_void,
@@ -160,6 +172,13 @@ impl CustomOp3Wrapper {
     }
 
     /// Execute the custom operation on the given tensors.
+    ///
+    /// # Safety
+    ///
+    /// `dst`, `src0`, `src1`, and `src2` must be valid pointers with
+    /// lifetimes at least as long as this call. The pointed-to memory must
+    /// be properly aligned and readable/writable as required by the
+    /// custom operation.
     pub unsafe fn execute(
         &self,
         dst: *mut std::ffi::c_void,
@@ -202,6 +221,13 @@ impl CustomOp {
     }
 
     /// Execute the custom operation, returning the operation type used.
+    ///
+    /// # Safety
+    ///
+    /// `dst`, `src0`, `src1`, and `src2` must be valid pointers with
+    /// lifetimes at least as long as this call. The pointed-to memory must
+    /// be properly aligned and readable/writable as required by the
+    /// custom operation.
     pub unsafe fn execute(
         &self,
         dst: *mut std::ffi::c_void,

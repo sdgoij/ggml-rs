@@ -18,6 +18,10 @@ use std::arch::x86_64::*;
 /// AVX-512 vec_dot_f32 implementation
 ///
 /// Uses AVX-512 FMA for maximum throughput on supported CPUs.
+///
+/// # Safety
+///
+/// Caller must ensure `x` and `y` can each safely be read for at least `n` f32 elements.
 #[inline]
 pub unsafe fn vec_dot_f32_avx512(x: &[f32], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len()).min(y.len());
@@ -55,24 +59,16 @@ pub unsafe fn vec_dot_f32_avx512(x: &[f32], y: &[f32], n: usize) -> f32 {
     let mut total: f32 = 0.0;
     let mut result: [f32; 16] = [0.0; 16];
     _mm512_storeu_ps(result.as_mut_ptr(), sum0);
-    for j in 0..16 {
-        total += result[j];
-    }
+    total += result.iter().sum::<f32>();
 
     _mm512_storeu_ps(result.as_mut_ptr(), sum1);
-    for j in 0..16 {
-        total += result[j];
-    }
+    total += result.iter().sum::<f32>();
 
     _mm512_storeu_ps(result.as_mut_ptr(), sum2);
-    for j in 0..16 {
-        total += result[j];
-    }
+    total += result.iter().sum::<f32>();
 
     _mm512_storeu_ps(result.as_mut_ptr(), sum3);
-    for j in 0..16 {
-        total += result[j];
-    }
+    total += result.iter().sum::<f32>();
 
     // Handle remaining elements
     while i < n {
@@ -84,6 +80,10 @@ pub unsafe fn vec_dot_f32_avx512(x: &[f32], y: &[f32], n: usize) -> f32 {
 }
 
 /// AVX-512 vec_add_f32 implementation
+///
+/// # Safety
+///
+/// Caller must ensure `a`, `b`, and `out` can each safely be read/written for at least `n` f32 elements.
 #[inline]
 pub unsafe fn vec_add_f32_avx512(a: &[f32], b: &[f32], out: &mut [f32], n: usize) {
     let n = n.min(a.len()).min(b.len()).min(out.len());
@@ -104,6 +104,10 @@ pub unsafe fn vec_add_f32_avx512(a: &[f32], b: &[f32], out: &mut [f32], n: usize
 }
 
 /// AVX-512 vec_scale_f32 implementation
+///
+/// # Safety
+///
+/// Caller must ensure `a` and `out` can each safely be read/written for at least `n` f32 elements.
 #[inline]
 pub unsafe fn vec_scale_f32_avx512(a: &[f32], s: f32, out: &mut [f32], n: usize) {
     let n = n.min(a.len()).min(out.len());
@@ -128,6 +132,10 @@ pub unsafe fn vec_scale_f32_avx512(a: &[f32], s: f32, out: &mut [f32], n: usize)
 }
 
 /// AVX-512 vec_sum_f32 implementation
+///
+/// # Safety
+///
+/// Caller must ensure `a` can safely be read for at least `n` f32 elements.
 #[inline]
 pub unsafe fn vec_sum_f32_avx512(a: &[f32], n: usize) -> f32 {
     let n = n.min(a.len());
@@ -147,10 +155,7 @@ pub unsafe fn vec_sum_f32_avx512(a: &[f32], n: usize) -> f32 {
     // Horizontal sum
     let mut result: [f32; 16] = [0.0; 16];
     _mm512_storeu_ps(result.as_mut_ptr(), sum);
-    let mut total = 0.0f32;
-    for j in 0..16 {
-        total += result[j];
-    }
+    let mut total = result.iter().sum::<f32>();
 
     while i < n {
         total += a[i];
@@ -165,6 +170,11 @@ pub unsafe fn vec_sum_f32_avx512(a: &[f32], n: usize) -> f32 {
 // ============================================================================
 
 /// AVX-512 vec_dot for Q4_0 quantized data with f32
+///
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * 18` bytes (Q4_0 block size)
+/// and `y` can safely be read for at least `n * 32` f32 elements.
 pub unsafe fn vec_dot_q4_0_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / 18).min(y.len() / 32);
     if n == 0 {
@@ -211,6 +221,11 @@ pub unsafe fn vec_dot_q4_0_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
 }
 
 /// AVX-512 vec_dot for Q8_0 quantized data with f32
+///
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * 258` bytes (Q8_0 block size)
+/// and `y` can safely be read for at least `n * 256` f32 elements.
 #[inline]
 pub unsafe fn vec_dot_q8_0_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / 258).min(y.len());
@@ -262,6 +277,10 @@ const Q6_K_N: usize = 256;
 const Q8_K_BLOCK_BYTES: usize = 350;
 const Q8_K_N: usize = 256;
 
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * Q2_K_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * Q2_K_N` f32 elements.
 pub unsafe fn vec_dot_q2_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / Q2_K_BLOCK_BYTES).min(y.len() / Q2_K_N);
     if n == 0 {
@@ -304,9 +323,7 @@ pub unsafe fn vec_dot_q2_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
 
                 let mut res16: [f32; 16] = [0.0; 16];
                 _mm512_storeu_ps(res16.as_mut_ptr(), result_vec);
-                for k in 0..16 {
-                    result += res16[k];
-                }
+                result += res16.iter().sum::<f32>();
 
                 let mut result_vec2 = _mm512_setzero_ps();
 
@@ -326,15 +343,17 @@ pub unsafe fn vec_dot_q2_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
 
                 let mut res16b: [f32; 16] = [0.0; 16];
                 _mm512_storeu_ps(res16b.as_mut_ptr(), result_vec2);
-                for m in 0..16 {
-                    result += res16b[m];
-                }
+                result += res16b.iter().sum::<f32>();
             }
         }
     }
     result
 }
 
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * Q3_K_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * Q3_K_N` f32 elements.
 pub unsafe fn vec_dot_q3_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / Q3_K_BLOCK_BYTES).min(y.len() / Q3_K_N);
     if n == 0 {
@@ -361,8 +380,8 @@ pub unsafe fn vec_dot_q3_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
                 let q_low = x[q_byte] & 0x0F;
                 let q_high = (x[q_byte] >> 4) & 0x0F;
 
-                let x0 = (q_low as u32 ^ ((mask0 >> j) & 1) * 4) as i32 - 32;
-                let x1 = (q_high as u32 ^ ((mask1 >> j) & 1) * 4) as i32 - 32;
+                let x0 = (q_low as u32 ^ (((mask0 >> j) & 1) * 4)) as i32 - 32;
+                let x1 = (q_high as u32 ^ (((mask1 >> j) & 1) * 4)) as i32 - 32;
 
                 result += scale * x0 as f32 * y[block * Q3_K_N + sb_offset + j];
                 result += scale * x1 as f32 * y[block * Q3_K_N + sb_offset + j + 32];
@@ -372,6 +391,10 @@ pub unsafe fn vec_dot_q3_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     result
 }
 
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * Q4_K_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * Q4_K_N` f32 elements.
 pub unsafe fn vec_dot_q4_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / Q4_K_BLOCK_BYTES).min(y.len() / Q4_K_N);
     if n == 0 {
@@ -420,7 +443,13 @@ pub unsafe fn vec_dot_q4_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
 /// - bytes 38-67: q1 (30 bytes, lower 4 bits)
 /// - bytes 68-69: scales (u16, f16) - alternate scales
 /// - bytes 70-73: more qh data
+///
 /// Total: 74 bytes per block
+///
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * Q5_K_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * Q5_K_N` f32 elements.
 #[inline]
 pub unsafe fn vec_dot_q5_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / Q5_K_BLOCK_BYTES).min(y.len() / Q5_K_N);
@@ -468,7 +497,7 @@ pub unsafe fn vec_dot_q5_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
                     };
                     q_vals0[k] = (q_high as i32) - 16;
 
-                    let q_high1 = ((x[q1_base + sb * 4 + local_j] >> 4) as u8)
+                    let q_high1 = (x[q1_base + sb * 4 + local_j] >> 4)
                         | (if qh_byte + 1 < x.len() && (((x[qh_byte + 1] >> qh_bit) & 1) != 0) {
                             0x10_u8
                         } else {
@@ -525,7 +554,13 @@ pub unsafe fn vec_dot_q5_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
 /// - bytes 40-41: dmin (u16, f16)
 /// - bytes 42-105: q1 (64 bytes, lower 4 bits)
 /// - bytes 106-137: q2 (32 bytes, bits 4-5)
+///
 /// Total: 138 bytes per block
+///
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * Q6_K_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * Q6_K_N` f32 elements.
 #[inline]
 pub unsafe fn vec_dot_q6_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / Q6_K_BLOCK_BYTES).min(y.len() / Q6_K_N);
@@ -555,7 +590,7 @@ pub unsafe fn vec_dot_q6_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
                 let q1_val = x[q1_base + sb * 2 + j] as i32;
                 // Match scalar: j < 2 uses shift 0, j >= 2 uses shift 2
                 let q2_val = if j < 2 {
-                    (x[q2_base + sb * 8 + j / 2] >> 0) & 0x03
+                    x[q2_base + sb * 8 + j / 2] & 0x03
                 } else {
                     (x[q2_base + sb * 8 + j / 2] >> 2) & 0x03
                 };
@@ -564,7 +599,7 @@ pub unsafe fn vec_dot_q6_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
                 } else {
                     0
                 };
-                let combined = ((q2_val as i32) << 4) | q1_val | ((qh_val as i32) << 2);
+                let combined = ((q2_val as i32) << 4) | q1_val | (qh_val << 2);
                 q_vals[j] = combined as i8 as i32 - 32;
             }
 
@@ -585,14 +620,16 @@ pub unsafe fn vec_dot_q6_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
             let mut sum: [f32; 16] = [0.0; 16];
             _mm512_storeu_ps(sum.as_mut_ptr(), partial);
 
-            for j in 0..16 {
-                result += sum[j];
-            }
+            result += sum.iter().sum::<f32>();
         }
     }
     result
 }
 
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * Q8_K_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * Q8_K_N` f32 elements.
 pub unsafe fn vec_dot_q8_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / Q8_K_BLOCK_BYTES).min(y.len() / Q8_K_N);
     if n == 0 {
@@ -630,6 +667,10 @@ const IQ2_S_N: usize = 256;
 const IQ3_S_BLOCK_BYTES: usize = 62;
 const IQ3_S_N: usize = 256;
 
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * IQ1_S_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * IQ1_S_N` f32 elements.
 pub unsafe fn vec_dot_q1_s_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / IQ1_S_BLOCK_BYTES).min(y.len() / IQ1_S_N);
     if n == 0 {
@@ -662,6 +703,10 @@ pub unsafe fn vec_dot_q1_s_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     result
 }
 
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * IQ2_S_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * IQ2_S_N` f32 elements.
 pub unsafe fn vec_dot_q2_s_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / IQ2_S_BLOCK_BYTES).min(y.len() / IQ2_S_N);
     if n == 0 {
@@ -690,6 +735,10 @@ pub unsafe fn vec_dot_q2_s_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     result
 }
 
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * IQ3_S_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * IQ3_S_N` f32 elements.
 pub unsafe fn vec_dot_q3_s_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / IQ3_S_BLOCK_BYTES).min(y.len() / IQ3_S_N);
     if n == 0 {
@@ -726,6 +775,11 @@ const IQ5_K_BLOCK_BYTES: usize = 94;
 const IQ5_K_N: usize = 256;
 
 /// AVX-512 optimized vec_dot for IQ5_K quantized data
+///
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * IQ5_K_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * IQ5_K_N` f32 elements.
 pub unsafe fn vec_dot_iq5_k_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / IQ5_K_BLOCK_BYTES).min(y.len() / IQ5_K_N);
     if n == 0 {
@@ -770,6 +824,11 @@ const IQ6_S_BLOCK_BYTES: usize = 132;
 const IQ6_S_N: usize = 256;
 
 /// AVX-512 optimized vec_dot for IQ6_S quantized data
+///
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * IQ6_S_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * IQ6_S_N` f32 elements.
 pub unsafe fn vec_dot_iq6_s_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / IQ6_S_BLOCK_BYTES).min(y.len() / IQ6_S_N);
     if n == 0 {
@@ -792,7 +851,7 @@ pub unsafe fn vec_dot_iq6_s_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
                 let q_low = x[qs_base + (i + j) % 32] & 0x3F;
                 let qh_byte = qh_base + ((i + j) / 4);
                 let qh_bit = ((i + j) % 4) * 2;
-                let q_high = ((x[qh_byte] >> qh_bit) & 0x03) as u8;
+                let q_high = (x[qh_byte] >> qh_bit) & 0x03;
                 let combined = (q_low | (q_high << 6)) as i8 as i32 - 32;
                 partial_sum += combined as f32 * y[block * IQ6_S_N + i + j];
             }
@@ -810,6 +869,11 @@ const MXFP4_BLOCK_BYTES: usize = 36;
 const MXFP4_N: usize = 64;
 
 /// AVX-512 optimized vec_dot for MXFP4 quantized data
+///
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * MXFP4_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * MXFP4_N` f32 elements.
 pub unsafe fn vec_dot_mxfp4_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / MXFP4_BLOCK_BYTES).min(y.len() / MXFP4_N);
     if n == 0 {
@@ -828,7 +892,7 @@ pub unsafe fn vec_dot_mxfp4_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
         // Process 2 elements at a time
         for i in (0..MXFP4_N).step_by(2) {
             let byte_idx = qs_base + (i / 2);
-            let q_val_low = ((x[byte_idx] >> 0) & 0x0F) as i8 as i32 - 8;
+            let q_val_low = (x[byte_idx] & 0x0F) as i8 as i32 - 8;
             let q_val_high = ((x[byte_idx] >> 4) & 0x0F) as i8 as i32 - 8;
             result += scale_d * q_val_low as f32 * y[block * MXFP4_N + i] * scale_e;
             result += scale_d * q_val_high as f32 * y[block * MXFP4_N + i + 1] * scale_e;
@@ -845,6 +909,11 @@ const NVFP4_BLOCK_BYTES: usize = 36;
 const NVFP4_N: usize = 64;
 
 /// AVX-512 optimized vec_dot for NVFP4 quantized data
+///
+/// # Safety
+///
+/// Caller must ensure `x` can safely be read for at least `n * NVFP4_BLOCK_BYTES` bytes
+/// and `y` can safely be read for at least `n * NVFP4_N` f32 elements.
 pub unsafe fn vec_dot_nvfp4_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
     let n = n.min(x.len() / NVFP4_BLOCK_BYTES).min(y.len() / NVFP4_N);
     if n == 0 {
@@ -863,7 +932,7 @@ pub unsafe fn vec_dot_nvfp4_f32_avx512(x: &[u8], y: &[f32], n: usize) -> f32 {
         // Process 2 elements at a time
         for i in (0..NVFP4_N).step_by(2) {
             let byte_idx = qs_base + (i / 2);
-            let q_val_low = ((x[byte_idx] >> 0) & 0x0F) as i8 as i32 - 8;
+            let q_val_low = (x[byte_idx] & 0x0F) as i8 as i32 - 8;
             let q_val_high = ((x[byte_idx] >> 4) & 0x0F) as i8 as i32 - 8;
             result += scale_d * q_val_low as f32 * y[block * NVFP4_N + i] * scale_e;
             result += scale_d * q_val_high as f32 * y[block * NVFP4_N + i + 1] * scale_e;

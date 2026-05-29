@@ -89,7 +89,7 @@ fn execute_normalization_f16(
                 let channel_size = src.ne[n_dims - 1];
 
                 for c in 0..channels {
-                    let start = (c as i64) * channel_size;
+                    let start = c * channel_size;
                     let end = start + channel_size;
                     let channel_data = &f32_data[(start as usize)..(end as usize)];
 
@@ -143,7 +143,7 @@ fn execute_normalization_bf16(
                 let channel_size = src.ne[n_dims - 1];
 
                 for c in 0..channels {
-                    let start = (c as i64) * channel_size;
+                    let start = c * channel_size;
                     let end = start + channel_size;
                     let channel_data = &f32_data[(start as usize)..(end as usize)];
 
@@ -226,7 +226,7 @@ fn execute_layer_norm_back_f32(dst: &mut crate::Tensor, src: &crate::Tensor, eps
     let channel_size = src.ne[n_dims - 1];
 
     for c in 0..channels {
-        let start = (c as i64) * channel_size;
+        let start = c * channel_size;
         let channel_x = &x_data[start as usize..(start + channel_size) as usize];
         let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
 
@@ -298,7 +298,7 @@ fn execute_layer_norm_back_f16(dst: &mut crate::Tensor, src: &crate::Tensor, eps
     let channel_size = src.ne[n_dims - 1];
 
     for c in 0..channels {
-        let start = (c as i64) * channel_size;
+        let start = c * channel_size;
         let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
         let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
 
@@ -371,7 +371,7 @@ fn execute_layer_norm_back_bf16(dst: &mut crate::Tensor, src: &crate::Tensor, ep
     let channel_size = src.ne[n_dims - 1];
 
     for c in 0..channels {
-        let start = (c as i64) * channel_size;
+        let start = c * channel_size;
         let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
         let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
 
@@ -439,7 +439,7 @@ fn execute_layer_norm_f32(
     let channel_size = src.ne[n_dims - 1];
 
     for c in 0..channels {
-        let start = (c as i64) * channel_size;
+        let start = c * channel_size;
         let channel_data: Vec<f32> =
             src_data[start as usize..(start + channel_size) as usize].to_vec();
 
@@ -456,7 +456,7 @@ fn execute_layer_norm_f32(
         // Normalize
         let inv_stdev = 1.0 / (variance + eps).sqrt();
 
-        let dst_start = (c as i64) * channel_size;
+        let dst_start = c * channel_size;
         let dst_data = unsafe {
             std::slice::from_raw_parts_mut(dst.data as *mut f32, dst.nelements() as usize)
         };
@@ -487,7 +487,7 @@ fn execute_rms_norm_f32(dst: &mut crate::Tensor, src: &crate::Tensor, src_data: 
     let channel_size = src.ne[n_dims - 1];
 
     for c in 0..channels {
-        let start = (c as i64) * channel_size;
+        let start = c * channel_size;
         let channel_data = &src_data[start as usize..(start + channel_size) as usize];
 
         // Compute RMS
@@ -497,7 +497,7 @@ fn execute_rms_norm_f32(dst: &mut crate::Tensor, src: &crate::Tensor, src_data: 
         // Scale
         let scale = 1.0 / (rms + eps);
 
-        let dst_start = (c as i64) * channel_size;
+        let dst_start = c * channel_size;
         let dst_data = unsafe {
             std::slice::from_raw_parts_mut(dst.data as *mut f32, dst.nelements() as usize)
         };
@@ -529,7 +529,7 @@ fn execute_group_norm_f32(
     } else {
         n_channels as usize
     };
-    let n_channels_per_group = ((n_channels as usize) + n_groups - 1) / n_groups;
+    let n_channels_per_group = (n_channels as usize).div_ceil(n_groups);
 
     for g in 0..n_groups {
         let start = g * n_channels_per_group;
@@ -587,14 +587,14 @@ fn execute_l2_norm_f32(dst: &mut crate::Tensor, src: &crate::Tensor, src_data: &
     let channel_size = src.ne[n_dims - 1];
 
     for c in 0..channels {
-        let start = (c as i64) * channel_size;
+        let start = c * channel_size;
         let channel_data = &src_data[start as usize..(start + channel_size) as usize];
 
         // Compute L2 norm
         let norm = (channel_data.iter().map(|x| x * x).sum::<f32>() + eps).sqrt();
         let scale = 1.0 / norm;
 
-        let dst_start = (c as i64) * channel_size;
+        let dst_start = c * channel_size;
         let dst_data = unsafe {
             std::slice::from_raw_parts_mut(dst.data as *mut f32, dst.nelements() as usize)
         };
@@ -620,8 +620,8 @@ pub fn normalize_layer(data: &[f32], dst: &mut [f32], eps: f32) {
     let variance: f32 = data.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / n as f32;
     let inv_stdev = 1.0 / (variance + eps).sqrt();
 
-    for i in 0..n {
-        dst[i] = (data[i] - mean) * inv_stdev;
+    for (d, x) in dst.iter_mut().zip(data.iter()) {
+        *d = (*x - mean) * inv_stdev;
     }
 }
 
@@ -636,8 +636,8 @@ pub fn normalize_rms(data: &[f32], dst: &mut [f32], eps: f32) {
     let rms = (sum_sq / n as f32).sqrt();
     let scale = 1.0 / (rms + eps);
 
-    for i in 0..n {
-        dst[i] = data[i] * scale;
+    for (d, x) in dst.iter_mut().zip(data.iter()) {
+        *d = *x * scale;
     }
 }
 
@@ -651,8 +651,8 @@ pub fn normalize_l2(data: &[f32], dst: &mut [f32], eps: f32) {
     let norm = (data.iter().map(|x| x * x).sum::<f32>() + eps).sqrt();
     let scale = 1.0 / norm;
 
-    for i in 0..n {
-        dst[i] = data[i] * scale;
+    for (d, x) in dst.iter_mut().zip(data.iter()) {
+        *d = *x * scale;
     }
 }
 
@@ -689,8 +689,8 @@ pub fn normalize_layer_back(x: &[f32], dy: &[f32], dst: &mut [f32], eps: f32) {
     // Compute gradient: dx = (N * dy - sum_dy - x_hat * sum_dy_xhat) / (N * std)
     let scale = 1.0 / (n_f32 * std);
 
-    for i in 0..n {
-        dst[i] = (dy[i] * n_f32 - sum_dy - x_hat[i] * sum_dy_xhat) * scale;
+    for (d, (&dy_val, &xh)) in dst.iter_mut().zip(dy.iter().zip(x_hat.iter())) {
+        *d = (dy_val * n_f32 - sum_dy - xh * sum_dy_xhat) * scale;
     }
 }
 

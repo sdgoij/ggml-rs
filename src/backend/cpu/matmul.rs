@@ -42,9 +42,9 @@ pub fn matmul_transpose_f32(a: &[f32], a_ne: &[i64; 4], b: &[f32], b_ne: &[i64; 
         for j in 0..n {
             let mut sum = 0.0;
             for l in 0..k {
-                sum += a[(l as usize) * m + (i as usize)] * b[(l as usize) * n + (j as usize)];
+                sum += a[l * m + i] * b[l * n + j];
             }
-            c[(i as usize) * n + (j as usize)] = sum;
+            c[i * n + j] = sum;
         }
     }
 }
@@ -107,9 +107,9 @@ pub fn matmul_abt_f32(a: &[f32], a_ne: &[i64; 4], b: &[f32], b_ne: &[i64; 4], c:
         for j in 0..n {
             let mut sum = 0.0;
             for l in 0..k {
-                sum += a[(l as usize) * m + (i as usize)] * b[(j as usize) * k + (l as usize)];
+                sum += a[l * m + i] * b[j * k + l];
             }
-            c[(i as usize) * n + (j as usize)] = sum;
+            c[i * n + j] = sum;
         }
     }
 }
@@ -149,10 +149,9 @@ pub fn matmul_transpose_f16(a: &[u16], a_ne: &[i64; 4], b: &[u16], b_ne: &[i64; 
         for j in 0..n {
             let mut sum = 0.0;
             for l in 0..k {
-                sum += crate::Fp16(a[(l as usize) * m + (i as usize)]).to_f32()
-                    * crate::Fp16(b[(l as usize) * n + (j as usize)]).to_f32();
+                sum += crate::Fp16(a[l * m + i]).to_f32() * crate::Fp16(b[l * n + j]).to_f32();
             }
-            c[(i as usize) * n + (j as usize)] = sum;
+            c[i * n + j] = sum;
         }
     }
 }
@@ -210,7 +209,7 @@ pub fn matmul_q4_0_f32(
     let n = b_ne[1] as usize;
 
     // Number of Q4_0 blocks for matrix A along dimension k
-    let n_blocks_k = (k + block_size - 1) / block_size;
+    let n_blocks_k = k.div_ceil(block_size);
 
     for i in 0..m {
         let c_offset = i * n;
@@ -275,7 +274,7 @@ pub fn matmul_q4_0_atb_f32(
     let k = a_ne[1] as usize;
     let n = b_ne[0] as usize;
 
-    let n_blocks_k = (k + block_size - 1) / block_size;
+    let n_blocks_k = k.div_ceil(block_size);
 
     for i in 0..m {
         let c_offset = i * n;
@@ -343,7 +342,7 @@ pub fn matmul_q8_0_f32(
     let n = b_ne[1] as usize;
 
     // Number of Q8_0 blocks for matrix A along dimension k
-    let n_blocks_k = (k + block_size - 1) / block_size;
+    let n_blocks_k = k.div_ceil(block_size);
 
     for i in 0..m {
         let c_offset = i * n;
@@ -365,7 +364,7 @@ pub fn matmul_q8_0_f32(
 
                 // Process 256 elements per block
                 let k_start = blk * block_size;
-                let elements_to_process = block_size.min(k - k_start) as usize;
+                let elements_to_process = block_size.min(k - k_start);
 
                 for l in 0..elements_to_process {
                     // Read quantized value (1 byte per element)
@@ -378,7 +377,7 @@ pub fn matmul_q8_0_f32(
                     // Q8_0 values are i8 (already signed)
                     let q_val = a[q_offset] as i8 as f32;
 
-                    let b_idx = (k_start as usize + l) * n + j;
+                    let b_idx = (k_start + l) * n + j;
                     let b_val = if b_idx < b.len() { b[b_idx] } else { 0.0 };
 
                     sum += scale * q_val * b_val;
@@ -409,7 +408,7 @@ pub fn matmul_q2_k_f32(
     let m = a_ne[0] as usize;
     let k = a_ne[1] as usize;
     let n = b_ne[1] as usize;
-    let n_blocks_k = (k + block_size - 1) / block_size;
+    let n_blocks_k = k.div_ceil(block_size);
     const Q2_K_BLOCK_SIZE: usize = 256;
     const Q2_K_BLOCK_BYTES: usize = 86;
 
@@ -485,7 +484,7 @@ pub fn matmul_q4_k_f32(
     let m = a_ne[0] as usize;
     let k = a_ne[1] as usize;
     let n = b_ne[1] as usize;
-    let n_blocks_k = (k + block_size - 1) / block_size;
+    let n_blocks_k = k.div_ceil(block_size);
     const QK_K: usize = 256;
     const Q4_K_BLOCK_BYTES: usize = 74;
 
@@ -551,7 +550,7 @@ pub fn matmul_q6_k_f32(
     let m = a_ne[0] as usize;
     let k = a_ne[1] as usize;
     let n = b_ne[1] as usize;
-    let n_blocks_k = (k + block_size - 1) / block_size;
+    let n_blocks_k = k.div_ceil(block_size);
     const QK_K: usize = 256;
     const Q6_K_BLOCK_BYTES: usize = 138;
 
@@ -585,7 +584,7 @@ pub fn matmul_q6_k_f32(
                     let q1_val = a[q1_idx] as i32;
                     // Bits 4-5 in q2
                     let q2_val = if l % 4 < 2 {
-                        (a[q2_idx] >> 0) & 0x03
+                        a[q2_idx] & 0x03
                     } else {
                         (a[q2_idx] >> 2) & 0x03
                     };
@@ -621,7 +620,7 @@ pub fn matmul_q8_k_f32(
     let m = a_ne[0] as usize;
     let k = a_ne[1] as usize;
     let n = b_ne[1] as usize;
-    let n_blocks_k = (k + block_size - 1) / block_size;
+    let n_blocks_k = k.div_ceil(block_size);
     const QK_K: usize = 256;
 
     for i in 0..m {
@@ -670,10 +669,7 @@ pub fn matmul_q4_k_repacked_f32(
     n: usize,
     k: usize,
 ) {
-    let n_blocks_k =
-        (k + crate::types::quant::BlockQ4_K::N - 1) / crate::types::quant::BlockQ4_K::N;
-    let n = n as usize;
-    let k = k as usize;
+    let n_blocks_k = k.div_ceil(crate::types::quant::BlockQ4_K::N);
 
     for i in 0..m {
         let c_offset = i * n;
@@ -720,10 +716,7 @@ pub fn matmul_q4_k_repacked_4x8_f32(
     n: usize,
     k: usize,
 ) {
-    let n_blocks_k =
-        (k as usize + crate::types::quant::BlockQ4_K::N - 1) / crate::types::quant::BlockQ4_K::N;
-    let n = n as usize;
-    let k = k as usize;
+    let n_blocks_k = k.div_ceil(crate::types::quant::BlockQ4_K::N);
 
     for i in 0..m {
         let c_offset = i * n;
@@ -767,10 +760,7 @@ pub fn matmul_q5_k_repacked_f32(
     n: usize,
     k: usize,
 ) {
-    let n_blocks_k =
-        (k as usize + crate::types::quant::BlockQ5_K::N - 1) / crate::types::quant::BlockQ5_K::N;
-    let n = n as usize;
-    let k = k as usize;
+    let n_blocks_k = k.div_ceil(crate::types::quant::BlockQ5_K::N);
 
     for i in 0..m {
         let c_offset = i * n;
@@ -816,10 +806,7 @@ pub fn matmul_q5_k_repacked_4x8_f32(
     n: usize,
     k: usize,
 ) {
-    let n_blocks_k =
-        (k as usize + crate::types::quant::BlockQ5_K::N - 1) / crate::types::quant::BlockQ5_K::N;
-    let n = n as usize;
-    let k = k as usize;
+    let n_blocks_k = k.div_ceil(crate::types::quant::BlockQ5_K::N);
 
     for i in 0..m {
         let c_offset = i * n;
@@ -863,10 +850,7 @@ pub fn matmul_q6_k_repacked_f32(
     n: usize,
     k: usize,
 ) {
-    let n_blocks_k =
-        (k as usize + crate::types::quant::BlockQ6_K::N - 1) / crate::types::quant::BlockQ6_K::N;
-    let n = n as usize;
-    let k = k as usize;
+    let n_blocks_k = k.div_ceil(crate::types::quant::BlockQ6_K::N);
 
     for i in 0..m {
         let c_offset = i * n;
@@ -912,10 +896,7 @@ pub fn matmul_q6_k_repacked_4x8_f32(
     n: usize,
     k: usize,
 ) {
-    let n_blocks_k =
-        (k as usize + crate::types::quant::BlockQ6_K::N - 1) / crate::types::quant::BlockQ6_K::N;
-    let n = n as usize;
-    let k = k as usize;
+    let n_blocks_k = k.div_ceil(crate::types::quant::BlockQ6_K::N);
 
     for i in 0..m {
         let c_offset = i * n;
@@ -963,10 +944,8 @@ pub fn matmul_q4_k_dispatch_f32(
         // Calculate required repacked buffer size
         let m = a_ne[0] as usize;
         let k = a_ne[1] as usize;
-        let _n_blocks_k =
-            (k + crate::types::quant::BlockQ4_K::N - 1) / crate::types::quant::BlockQ4_K::N;
-        let n_repacked = (m as usize + crate::backend::cpu::repack::BlockQ4_Kx8::N - 1)
-            / crate::backend::cpu::repack::BlockQ4_Kx8::N;
+        let _n_blocks_k = k.div_ceil(crate::types::quant::BlockQ4_K::N);
+        let n_repacked = m.div_ceil(crate::backend::cpu::repack::BlockQ4_Kx8::N);
 
         // Allocate temporary repacked buffer
         let mut repacked_a = vec![
@@ -1031,15 +1010,15 @@ pub fn matmul_q4_k_with_repack(
     // Check if repacking is beneficial:
     // - M must be divisible by repack factor for optimal interleaving
     // - M should be large enough to amortize repack cost
-    let should_repack =
-        use_repacked && m > 0 && m % crate::backend::cpu::repack::BlockQ4_Kx8::N == 0 && m >= 64; // Minimum M for repack benefit
+    let should_repack = use_repacked
+        && m > 0
+        && m.is_multiple_of(crate::backend::cpu::repack::BlockQ4_Kx8::N)
+        && m >= 64; // Minimum M for repack benefit
 
     if should_repack {
         // Use repacked path
-        let _n_blocks_k =
-            (k + crate::types::quant::BlockQ4_K::N - 1) / crate::types::quant::BlockQ4_K::N;
-        let n_repacked = (m + crate::backend::cpu::repack::BlockQ4_Kx8::N - 1)
-            / crate::backend::cpu::repack::BlockQ4_Kx8::N;
+        let _n_blocks_k = k.div_ceil(crate::types::quant::BlockQ4_K::N);
+        let n_repacked = m.div_ceil(crate::backend::cpu::repack::BlockQ4_Kx8::N);
 
         // Allocate repacked buffer
         let mut repacked_a: Vec<crate::backend::cpu::repack::BlockQ4_Kx8> = (0..n_repacked)
@@ -1084,17 +1063,16 @@ pub fn matmul_q5_k_with_repack(
     let k = a_ne[1] as usize;
     let n = b_ne[1] as usize;
 
-    let should_repack =
-        use_repacked && m > 0 && m % crate::backend::cpu::repack::BlockQ5_Kx8::N == 0 && m >= 64;
+    let should_repack = use_repacked
+        && m > 0
+        && m.is_multiple_of(crate::backend::cpu::repack::BlockQ5_Kx8::N)
+        && m >= 64;
 
     if should_repack {
-        let _n_blocks_k =
-            (k + crate::types::quant::BlockQ5_K::N - 1) / crate::types::quant::BlockQ5_K::N;
-        let _n_repacked = (m + crate::backend::cpu::repack::BlockQ5_Kx8::N - 1)
-            / crate::backend::cpu::repack::BlockQ5_Kx8::N;
+        let _n_blocks_k = k.div_ceil(crate::types::quant::BlockQ5_K::N);
+        let _n_repacked = m.div_ceil(crate::backend::cpu::repack::BlockQ5_Kx8::N);
 
-        let n_repacked = (m + crate::backend::cpu::repack::BlockQ5_Kx8::N - 1)
-            / crate::backend::cpu::repack::BlockQ5_Kx8::N;
+        let n_repacked = m.div_ceil(crate::backend::cpu::repack::BlockQ5_Kx8::N);
 
         let mut repacked_a: Vec<crate::backend::cpu::repack::BlockQ5_Kx8> = (0..n_repacked)
             .map(|_| crate::backend::cpu::repack::BlockQ5_Kx8 {
@@ -1137,12 +1115,13 @@ pub fn matmul_q6_k_with_repack(
     let k = a_ne[1] as usize;
     let n = b_ne[1] as usize;
 
-    let should_repack =
-        use_repacked && m > 0 && m % crate::backend::cpu::repack::BlockQ6_Kx8::N == 0 && m >= 64;
+    let should_repack = use_repacked
+        && m > 0
+        && m.is_multiple_of(crate::backend::cpu::repack::BlockQ6_Kx8::N)
+        && m >= 64;
 
     if should_repack {
-        let n_repacked = (m + crate::backend::cpu::repack::BlockQ6_Kx8::N - 1)
-            / crate::backend::cpu::repack::BlockQ6_Kx8::N;
+        let n_repacked = m.div_ceil(crate::backend::cpu::repack::BlockQ6_Kx8::N);
 
         let mut repacked_a: Vec<crate::backend::cpu::repack::BlockQ6_Kx8> = (0..n_repacked)
             .map(|_| crate::backend::cpu::repack::BlockQ6_Kx8 {
@@ -1183,12 +1162,13 @@ pub fn matmul_q2_k_with_repack(
     let k = a_ne[1] as usize;
     let n = b_ne[1] as usize;
 
-    let should_repack =
-        use_repacked && m > 0 && m % crate::backend::cpu::repack::BlockQ2_Kx8::N == 0 && m >= 64;
+    let should_repack = use_repacked
+        && m > 0
+        && m.is_multiple_of(crate::backend::cpu::repack::BlockQ2_Kx8::N)
+        && m >= 64;
 
     if should_repack {
-        let n_repacked = (m + crate::backend::cpu::repack::BlockQ2_Kx8::N - 1)
-            / crate::backend::cpu::repack::BlockQ2_Kx8::N;
+        let n_repacked = m.div_ceil(crate::backend::cpu::repack::BlockQ2_Kx8::N);
 
         let mut repacked_a: Vec<crate::backend::cpu::repack::BlockQ2_Kx8> = (0..n_repacked)
             .map(|_| crate::backend::cpu::repack::BlockQ2_Kx8 {
@@ -1227,10 +1207,7 @@ pub fn matmul_q2_k_repacked_f32(
     n: usize,
     k: usize,
 ) {
-    let n_blocks_k =
-        (k + crate::types::quant::BlockQ2_K::N - 1) / crate::types::quant::BlockQ2_K::N;
-    let n = n as usize;
-    let k = k as usize;
+    let n_blocks_k = k.div_ceil(crate::types::quant::BlockQ2_K::N);
 
     for i in 0..m {
         let c_offset = i * n;

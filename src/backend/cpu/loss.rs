@@ -76,9 +76,9 @@ fn execute_cross_entropy_loss_f32(
         // Return mean loss over batch
         let mut total_loss: f32 = 0.0;
 
-        for i in 0..batch_size {
-            let target = targets_data[i] as usize;
-            if target >= n_classes {
+        for (i, &target) in targets_data.iter().enumerate().take(batch_size) {
+            let target_usize = target as usize;
+            if target_usize >= n_classes {
                 total_loss += f32::INFINITY;
                 continue;
             }
@@ -102,7 +102,7 @@ fn execute_cross_entropy_loss_f32(
             // Compute loss: lse - logit[target]
             if sum > 0.0 {
                 let lse = max_val + sum.ln();
-                total_loss += lse - logits_slice[target];
+                total_loss += lse - logits_slice[target_usize];
             } else {
                 total_loss += f32::INFINITY;
             }
@@ -230,9 +230,9 @@ fn execute_cross_entropy_loss_f16(
     if is_scalar_output {
         let mut total_loss: f32 = 0.0;
 
-        for i in 0..batch_size {
-            let target = targets_data[i] as usize;
-            if target >= n_classes {
+        for (i, &target) in targets_data.iter().enumerate().take(batch_size) {
+            let target_usize = target as usize;
+            if target_usize >= n_classes {
                 total_loss += f32::INFINITY;
                 continue;
             }
@@ -254,7 +254,7 @@ fn execute_cross_entropy_loss_f16(
 
             if sum > 0.0 {
                 let lse = max_val + sum.ln();
-                let target_val = Fp16(logits_data[logits_offset + target]).to_f32();
+                let target_val = Fp16(logits_data[logits_offset + target_usize]).to_f32();
                 total_loss += lse - target_val;
             }
         }
@@ -353,9 +353,9 @@ fn execute_cross_entropy_loss_bf16(
     if is_scalar_output {
         let mut total_loss: f32 = 0.0;
 
-        for i in 0..batch_size {
-            let target = targets_data[i] as usize;
-            if target >= n_classes {
+        for (i, &target) in targets_data.iter().enumerate().take(batch_size) {
+            let target_usize = target as usize;
+            if target_usize >= n_classes {
                 total_loss += f32::INFINITY;
                 continue;
             }
@@ -384,7 +384,7 @@ fn execute_cross_entropy_loss_bf16(
             if sum > 0.0 {
                 let lse = max_val + sum.ln();
                 let target_val = crate::Bf16 {
-                    bits: logits_data[logits_offset + target],
+                    bits: logits_data[logits_offset + target_usize],
                 }
                 .to_f32();
                 total_loss += lse - target_val;
@@ -512,7 +512,7 @@ mod tests {
         let target_data: [i32; 1] = [1];
 
         let mut logits_tensor = Tensor::new(Type::F32, &logits_ne);
-        logits_tensor.data = Box::into_raw(Box::new(logits_data.clone())) as *mut std::ffi::c_void;
+        logits_tensor.data = Box::into_raw(Box::new(logits_data)) as *mut std::ffi::c_void;
 
         let mut target_tensor = Tensor::new(Type::I32, &ne_target);
         target_tensor.data = Box::into_raw(Box::new(target_data)) as *mut std::ffi::c_void;
@@ -551,7 +551,7 @@ mod tests {
         let target_data: [i32; 1] = [2];
 
         let mut logits_tensor = Tensor::new(Type::F32, &logits_ne);
-        logits_tensor.data = Box::into_raw(Box::new(logits_data.clone())) as *mut std::ffi::c_void;
+        logits_tensor.data = Box::into_raw(Box::new(logits_data)) as *mut std::ffi::c_void;
 
         let mut target_tensor = Tensor::new(Type::I32, &ne_target);
         target_tensor.data = Box::into_raw(Box::new(target_data)) as *mut std::ffi::c_void;
@@ -587,7 +587,7 @@ mod tests {
         let target_data: [i32; 2] = [2, 0]; // Class 2 for sample 0, Class 0 for sample 1
 
         let mut logits_tensor = Tensor::new(Type::F32, &logits_ne);
-        logits_tensor.data = Box::into_raw(Box::new(logits_data.clone())) as *mut std::ffi::c_void;
+        logits_tensor.data = Box::into_raw(Box::new(logits_data)) as *mut std::ffi::c_void;
 
         let mut target_tensor = Tensor::new(Type::I32, &ne_target);
         target_tensor.data = Box::into_raw(Box::new(target_data)) as *mut std::ffi::c_void;
@@ -878,13 +878,12 @@ fn execute_hinge_loss_f32(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &
             total_loss += sample_loss / n_features as f32;
         }
 
-        dst.data as *mut f32;
         let dst_data = unsafe { std::slice::from_raw_parts_mut(dst.data as *mut f32, 1) };
         dst_data[0] = total_loss / n_samples as f32;
     } else {
         let dst_data = unsafe { std::slice::from_raw_parts_mut(dst.data as *mut f32, n_samples) };
 
-        for i in 0..n_samples {
+        for (i, d) in dst_data.iter_mut().enumerate().take(n_samples) {
             let offset = i * n_features;
             let mut sample_loss = 0.0;
 
@@ -893,11 +892,12 @@ fn execute_hinge_loss_f32(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &
                 sample_loss += (1.0 - margin).max(0.0);
             }
 
-            dst_data[i] = sample_loss / n_features as f32;
+            *d = sample_loss / n_features as f32;
         }
     }
 }
 
+/// Execute cross entropy loss for BF16 data
 /// Execute hinge loss for F16 data
 fn execute_hinge_loss_f16(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &crate::Tensor) {
     let n_samples = src0.ne[0] as usize;
@@ -931,7 +931,7 @@ fn execute_hinge_loss_f16(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &
     } else {
         let dst_data = unsafe { std::slice::from_raw_parts_mut(dst.data as *mut f32, n_samples) };
 
-        for i in 0..n_samples {
+        for (i, d) in dst_data.iter_mut().enumerate().take(n_samples) {
             let offset = i * n_features;
             let mut sample_loss = 0.0;
 
@@ -941,11 +941,12 @@ fn execute_hinge_loss_f16(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &
                 sample_loss += (1.0 - margin).max(0.0);
             }
 
-            dst_data[i] = sample_loss / n_features as f32;
+            *d = sample_loss / n_features as f32;
         }
     }
 }
 
+/// Cross entropy loss (with optional label smoothing)
 /// Execute hinge loss for BF16 data
 fn execute_hinge_loss_bf16(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &crate::Tensor) {
     let n_samples = src0.ne[0] as usize;
@@ -982,7 +983,7 @@ fn execute_hinge_loss_bf16(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: 
     } else {
         let dst_data = unsafe { std::slice::from_raw_parts_mut(dst.data as *mut f32, n_samples) };
 
-        for i in 0..n_samples {
+        for (i, d) in dst_data.iter_mut().enumerate().take(n_samples) {
             let offset = i * n_features;
             let mut sample_loss = 0.0;
 
@@ -995,7 +996,7 @@ fn execute_hinge_loss_bf16(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: 
                 sample_loss += (1.0 - margin).max(0.0);
             }
 
-            dst_data[i] = sample_loss / n_features as f32;
+            *d = sample_loss / n_features as f32;
         }
     }
 }
@@ -1120,8 +1121,7 @@ fn execute_label_smoothed_cross_entropy_f32(
     let smooth_confidence = 1.0 - smoothing;
     let smooth_probability = smoothing / n_classes as f32;
 
-    for i in 0..batch_size {
-        let target = targets_data[i] as usize;
+    for (i, &target) in targets_data.iter().enumerate().take(batch_size) {
         let logits_offset = i * n_classes;
 
         // Find max for numerical stability
@@ -1143,7 +1143,7 @@ fn execute_label_smoothed_cross_entropy_f32(
             let mut loss = 0.0;
             for j in 0..n_classes {
                 let log_prob = logits_data[logits_offset + j] - lse;
-                let target_prob = if j == target {
+                let target_prob = if j == target as usize {
                     smooth_confidence
                 } else {
                     smooth_probability
@@ -1188,8 +1188,7 @@ fn execute_label_smoothed_cross_entropy_f16(
     let smooth_confidence = 1.0 - smoothing;
     let smooth_probability = smoothing / n_classes as f32;
 
-    for i in 0..batch_size {
-        let target = targets_data[i] as usize;
+    for (i, &target) in targets_data.iter().enumerate().take(batch_size) {
         let logits_offset = i * n_classes;
 
         let max_val = (0..n_classes)
@@ -1207,7 +1206,7 @@ fn execute_label_smoothed_cross_entropy_f16(
             let mut loss = 0.0;
             for j in 0..n_classes {
                 let log_prob = Fp16(logits_data[logits_offset + j]).to_f32() - lse;
-                let target_prob = if j == target {
+                let target_prob = if j == target as usize {
                     smooth_confidence
                 } else {
                     smooth_probability
@@ -1251,8 +1250,7 @@ fn execute_label_smoothed_cross_entropy_bf16(
     let smooth_confidence = 1.0 - smoothing;
     let smooth_probability = smoothing / n_classes as f32;
 
-    for i in 0..batch_size {
-        let target = targets_data[i] as usize;
+    for (i, &target) in targets_data.iter().enumerate().take(batch_size) {
         let logits_offset = i * n_classes;
 
         let max_val = (0..n_classes)
@@ -1284,7 +1282,7 @@ fn execute_label_smoothed_cross_entropy_bf16(
                 }
                 .to_f32()
                     - lse;
-                let target_prob = if j == target {
+                let target_prob = if j == target as usize {
                     smooth_confidence
                 } else {
                     smooth_probability

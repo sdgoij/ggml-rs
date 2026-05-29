@@ -286,8 +286,8 @@ pub fn vec_sum(a: &[f32], n: usize) -> f32 {
 /// Vector set
 pub fn vec_set(a: &mut [f32], v: f32, n: usize) {
     let len = n.min(a.len());
-    for i in 0..len {
-        a[i] = v;
+    for x in a.iter_mut().take(len) {
+        *x = v;
     }
 }
 
@@ -446,8 +446,8 @@ pub fn softmax_axis(data: &[f32], result: &mut [f32], ne: &[i64; 4], _nb: &[usiz
         _ => {
             // Generic softmax along other axes
             let mut dim_size = 1i64;
-            for i in (axis as usize + 1)..n_dims {
-                dim_size *= ne[i];
+            for &ne_i in &ne[(axis as usize + 1)..n_dims] {
+                dim_size *= ne_i;
             }
             let stride = dim_size;
 

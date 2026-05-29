@@ -163,7 +163,7 @@ impl Tensor {
             let block_size = self.type_.block_size();
             let block_bytes = self.type_.block_size_bytes();
             let nelements = self.nelements() as usize;
-            ((nelements + block_size - 1) / block_size) * block_bytes
+            nelements.div_ceil(block_size) * block_bytes
         } else {
             self.nelements() as usize * self.type_.type_size()
         }
@@ -215,7 +215,7 @@ impl Tensor {
         }
 
         if self.type_.is_quantized() {
-            let block_size = self.type_.block_size() as usize;
+            let block_size = self.type_.block_size();
             let expected_nb0 = self.type_.block_size_bytes();
             let expected_nb1 =
                 (expected_nb0 / block_size * self.ne[0] as usize) + (expected_nb0 % block_size);
@@ -361,18 +361,31 @@ impl Tensor {
     }
 
     /// Get element at index (for 1D tensors)
+    ///
+    /// # Safety
+    ///
+    /// `i` must be within bounds of the tensor's data.
     pub unsafe fn get_f32_1d(&self, i: usize) -> f32 {
         debug_assert!(self.type_ == Type::F32);
         *(self.data as *const f32).add(i)
     }
 
     /// Set element at index (for 1D tensors)
+    ///
+    /// # Safety
+    ///
+    /// `i` must be within bounds of the tensor's data.
     pub unsafe fn set_f32_1d(&mut self, i: usize, value: f32) {
         debug_assert!(self.type_ == Type::F32);
         *(self.data as *mut f32).add(i) = value;
     }
 
     /// Get element at multi-dimensional index
+    ///
+    /// # Safety
+    ///
+    /// The computed linear index from `i0`, `i1`, `i2`, `i3` must be
+    /// within bounds of the tensor's data.
     pub unsafe fn get_f32_nd(&self, i0: usize, i1: usize, i2: usize, i3: usize) -> f32 {
         debug_assert!(self.type_ == Type::F32);
         let ptr = (self.data as *const u8)
@@ -382,6 +395,11 @@ impl Tensor {
     }
 
     /// Set element at multi-dimensional index
+    ///
+    /// # Safety
+    ///
+    /// The computed linear index from `i0`, `i1`, `i2`, `i3` must be
+    /// within bounds of the tensor's data.
     pub unsafe fn set_f32_nd(&mut self, i0: usize, i1: usize, i2: usize, i3: usize, value: f32) {
         debug_assert!(self.type_ == Type::F32);
         let ptr = (self.data as *mut u8)
@@ -432,47 +450,47 @@ impl Tensor {
 
     /// Set tensor as input
     pub fn set_input(&mut self) {
-        self.flags |= TensorFlags::INPUT.bits() as i32;
+        self.flags |= TensorFlags::INPUT.bits();
     }
 
     /// Set tensor as output
     pub fn set_output(&mut self) {
-        self.flags |= TensorFlags::OUTPUT.bits() as i32;
+        self.flags |= TensorFlags::OUTPUT.bits();
     }
 
     /// Set tensor as parameter
     pub fn set_param(&mut self) {
-        self.flags |= TensorFlags::PARAM.bits() as i32;
+        self.flags |= TensorFlags::PARAM.bits();
     }
 
     /// Set tensor as loss
     pub fn set_loss(&mut self) {
-        self.flags |= TensorFlags::LOSS.bits() as i32;
+        self.flags |= TensorFlags::LOSS.bits();
     }
 
     /// Set tensor as compute
     pub fn set_compute(&mut self) {
-        self.flags |= TensorFlags::COMPUTE.bits() as i32;
+        self.flags |= TensorFlags::COMPUTE.bits();
     }
 
     /// Check if tensor has input flag
     pub fn is_input(&self) -> bool {
-        self.flags & TensorFlags::INPUT.bits() as i32 != 0
+        self.flags & TensorFlags::INPUT.bits() != 0
     }
 
     /// Check if tensor has output flag
     pub fn is_output(&self) -> bool {
-        self.flags & TensorFlags::OUTPUT.bits() as i32 != 0
+        self.flags & TensorFlags::OUTPUT.bits() != 0
     }
 
     /// Check if tensor has param flag
     pub fn is_param(&self) -> bool {
-        self.flags & TensorFlags::PARAM.bits() as i32 != 0
+        self.flags & TensorFlags::PARAM.bits() != 0
     }
 
     /// Check if tensor has loss flag
     pub fn is_loss(&self) -> bool {
-        self.flags & TensorFlags::LOSS.bits() as i32 != 0
+        self.flags & TensorFlags::LOSS.bits() != 0
     }
 
     /// Set tensor name
@@ -580,8 +598,8 @@ impl Tensor {
                     return true;
                 }
                 // For quantized types, use a more lenient check
-                let block_size = self.type_.block_size() as usize;
-                let type_size = self.type_.block_size_bytes() as usize;
+                let block_size = self.type_.block_size();
+                let type_size = self.type_.block_size_bytes();
                 let expected_nb0 = type_size;
                 let expected_nb1 =
                     (expected_nb0 / block_size * self.ne[0] as usize) + (expected_nb0 % block_size);
@@ -632,8 +650,8 @@ impl Tensor {
 
         if self.type_.is_quantized() {
             // For quantized types, use block-based stride calculations
-            let block_size = self.type_.block_size() as usize;
-            let type_size = self.type_.block_size_bytes() as usize;
+            let block_size = self.type_.block_size();
+            let type_size = self.type_.block_size_bytes();
 
             // nb[0] should be block_size_bytes
             if self.nb[0] != type_size {
@@ -657,7 +675,7 @@ impl Tensor {
         } else {
             // For non-quantized types, use standard stride calculations
             // nb[0] should be type_size
-            let type_size = self.type_.type_size() as usize;
+            let type_size = self.type_.type_size();
             if self.nb[0] != type_size {
                 return false;
             }
@@ -694,8 +712,8 @@ impl Tensor {
 
         if self.type_.is_quantized() {
             // For quantized types, use block-based calculations
-            let block_size = self.type_.block_size() as usize;
-            let type_size = self.type_.block_size_bytes() as usize;
+            let block_size = self.type_.block_size();
+            let type_size = self.type_.block_size_bytes();
 
             // nb[0] should be block_size_bytes
             if self.nb[0] != type_size {
@@ -718,7 +736,7 @@ impl Tensor {
             }
         } else {
             // For non-quantized types
-            let type_size = self.type_.type_size() as usize;
+            let type_size = self.type_.type_size();
 
             // nb[0] should be type_size
             if self.nb[0] != type_size {
@@ -746,19 +764,19 @@ impl Clone for Tensor {
             ne: self.ne,
             nb: self.nb,
             op: self.op,
-            op_params: self.op_params.clone(),
+            op_params: self.op_params,
             flags: self.flags,
             src: self.src,
             view_src: self.view_src,
             view_offs: self.view_offs,
-            name: self.name.clone(),
+            name: self.name,
             extra: self.extra,
-            padding: self.padding.clone(),
+            padding: self.padding,
             grad: self.grad,
             prev: self.prev,
             persistent: self.persistent,
             custom_op: self.custom_op,
-            custom_params: self.custom_params.clone(),
+            custom_params: self.custom_params,
         }
     }
 }

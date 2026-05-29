@@ -24,7 +24,7 @@ impl GgufReader {
     /// Initialize from a GGUF file path
     pub fn init_from_file<P: AsRef<Path>>(path: P) -> GgufResult<GgufMeta> {
         let path = path.as_ref();
-        let file = File::open(&path)?;
+        let file = File::open(path)?;
         let mut reader = BufReader::new(file);
 
         let mut meta = GgufMeta::new();
@@ -61,8 +61,8 @@ impl GgufReader {
         for _ in 0..kv_count {
             let key = Self::read_string(&mut reader)?;
             let value_type = Self::read_u32(&mut reader)?;
-            let gguf_type = GgufType::from_u32(value_type)
-                .ok_or_else(|| GgufError::InvalidType(value_type as i32))?;
+            let gguf_type =
+                GgufType::from_u32(value_type).ok_or(GgufError::InvalidType(value_type as i32))?;
 
             let value = Self::read_value(&mut reader, gguf_type)?;
 
@@ -94,7 +94,7 @@ impl GgufReader {
 
             let type_val = Self::read_u32(&mut reader)?;
             let type_ = crate::Type::from_i32(type_val as i32)
-                .ok_or_else(|| GgufError::InvalidTensorType(type_val as i32))?;
+                .ok_or(GgufError::InvalidTensorType(type_val as i32))?;
 
             let offset_bytes: [u8; 8] = Self::read_array(&mut reader)?;
             let data_offset = u64::from_le_bytes(offset_bytes) as usize;
@@ -196,8 +196,8 @@ impl GgufReader {
                 let b: [u8; 1] = Self::read_array(reader)?;
                 Ok(GgufValue::Bool(b[0] != 0))
             }
-            GgufType::String => return Self::read_string(reader).map(GgufValue::String),
-            GgufType::Array => return Self::read_array_value(reader),
+            GgufType::String => Self::read_string(reader).map(GgufValue::String),
+            GgufType::Array => Self::read_array_value(reader),
             GgufType::U64 => {
                 let b: [u8; 8] = Self::read_array(reader)?;
                 Ok(GgufValue::U64(u64::from_le_bytes(b)))
@@ -224,7 +224,7 @@ impl GgufReader {
     {
         let elem_type = Self::read_u32(reader)?;
         let gguf_type = GgufType::from_u32(elem_type)
-            .ok_or_else(|| GgufError::InvalidType(elem_type as i32))?;
+            .ok_or(GgufError::InvalidType(elem_type as i32))?;
         let len_bytes: [u8; 8] = Self::read_array(reader)?;
         let len = u64::from_le_bytes(len_bytes) as usize;
 
@@ -298,7 +298,7 @@ impl GgufReader {
                     *v = u32::from_le_bytes(b);
                 }
                 Ok(GgufValue::ArrayF32(
-                    raw.into_iter().map(|v| f32::from_bits(v)).collect(),
+                    raw.into_iter().map(f32::from_bits).collect(),
                 ))
             }
             GgufType::F64 => {
@@ -308,7 +308,7 @@ impl GgufReader {
                     *v = u64::from_le_bytes(b);
                 }
                 Ok(GgufValue::ArrayF64(
-                    raw.into_iter().map(|v| f64::from_bits(v)).collect(),
+                    raw.into_iter().map(f64::from_bits).collect(),
                 ))
             }
             GgufType::Bool => {

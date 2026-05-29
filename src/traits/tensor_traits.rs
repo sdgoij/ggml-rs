@@ -271,7 +271,7 @@ impl DataTypeTraits {
         }
         // Block sizes that are powers of 2 or multiples of 32 are more efficient
         self.block_size > 0
-            && (self.block_size & (self.block_size - 1) == 0 || self.block_size % 32 == 0)
+            && (self.block_size & (self.block_size - 1) == 0 || self.block_size.is_multiple_of(32))
     }
 }
 

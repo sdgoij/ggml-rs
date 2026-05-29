@@ -28,6 +28,7 @@
 //! ```
 
 #![cfg_attr(feature = "amx", feature(x86_amx_intrinsics))]
+#![allow(clippy::too_many_arguments)]
 
 mod allocator;
 pub mod backend;
@@ -478,7 +479,7 @@ impl Fp16 {
                 return f32::from_bits(result);
             }
             // Subnormal
-            let mut f: u32 = (frac as u32) | 0x400;
+            let mut f: u32 = frac | 0x400;
             let mut shift: i16 = 1;
             while (f & 0x400) != 0 {
                 f <<= 1;

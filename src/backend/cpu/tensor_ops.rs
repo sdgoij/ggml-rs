@@ -212,7 +212,7 @@ pub fn permute_tensor(src: &crate::Tensor, axes: &[usize; 4]) -> Result<Vec<f32>
 
         // Calculate destination index with permuted axes
         let dst_idx = (0..n_dims)
-            .map(|d| idx[axes[d] as usize] as usize * (nb[d] / std::mem::size_of::<f32>()))
+            .map(|d| idx[axes[d]] as usize * (nb[d] / std::mem::size_of::<f32>()))
             .sum::<usize>();
 
         if let Some(val) = src_data.get(src_idx) {
@@ -235,7 +235,7 @@ pub fn transpose_2d(src: &crate::Tensor) -> Result<Vec<f32>, String> {
     }
 
     if src.n_dims() != 2 {
-        return Err(format!("transpose_2d requires 2D tensor"));
+        return Err("transpose_2d requires 2D tensor".to_string());
     }
 
     let ne0 = src.ne[0];
@@ -449,7 +449,7 @@ pub fn roll_tensor(tensor: &mut crate::Tensor, src: &crate::Tensor, shift: i64, 
     // Simple roll: circular shift all elements
     let n = n_elements;
     if n > 0 {
-        let shift_usize: usize = ((shift as i64).rem_euclid(n as i64)) as usize;
+        let shift_usize: usize = (shift.rem_euclid(n as i64)) as usize;
         for i in 0..n {
             data[i] = src_data[(i + shift_usize) % n];
         }
@@ -551,16 +551,15 @@ pub fn pad_reflect_1d(tensor: &mut crate::Tensor, src: &crate::Tensor, pad_size:
 
     // Fill the padding regions with reflected values
     // Before padding: reflect from the start
-    for i in 0..pad_before {
+    for (i, d) in data.iter_mut().enumerate().take(pad_before) {
         let src_idx = (pad_before - 1 - i).min(src_len - 1);
-        data[i] = src_data[src_idx];
+        *d = src_data[src_idx];
     }
 
     // Copy the original data
     let data_start: usize = pad_before;
-    for i in 0..src.nelements() as usize {
-        data[data_start + i] = src_data[i];
-    }
+    let n = src.nelements() as usize;
+    data[data_start..data_start + n].copy_from_slice(&src_data[..n]);
 
     // After padding: reflect from the end
     let data_end: usize = data_start + src.nelements() as usize;
@@ -612,20 +611,20 @@ pub fn top_k_tensor(tensor: &mut crate::Tensor, src: &crate::Tensor, k: usize) {
 
             // Take top k and sort by original index
             let output_k = k.min(n);
-            let mut top_k_pairs: Vec<(f32, i32)> = pairs[..output_k].to_vec();
-            top_k_pairs.sort_by(|a, b| a.1.cmp(&b.1));
+            let mut top_k_pairs = pairs.drain(..output_k).collect::<Vec<_>>();
+            top_k_pairs.sort_by_key(|a| a.1);
 
             // Copy indices back
-            for i in 0..output_k {
-                buf_indices[i] = top_k_pairs[i].1;
+            for (i, pair) in top_k_pairs.iter().enumerate().take(output_k) {
+                buf_indices[i] = pair.1;
             }
 
             // Store top k indices in output
             let output_k = k.min(n);
-            for i in 0..output_k {
+            for (i, &idx) in buf_indices.iter().enumerate().take(output_k) {
                 let out_idx = i + batch_ch_usize * n;
                 if out_idx < indices_data.len() {
-                    indices_data[out_idx] = buf_indices[i];
+                    indices_data[out_idx] = idx;
                 }
             }
         }
@@ -679,10 +678,10 @@ pub fn argsort_tensor(tensor: &mut crate::Tensor, src: &crate::Tensor, descendin
             }
 
             // Store indices
-            for i in 0..n {
+            for (i, &idx) in buf_indices.iter().enumerate().take(n) {
                 let out_idx = i + batch_ch_usize * n;
                 if out_idx < indices_data.len() {
-                    indices_data[out_idx] = buf_indices[i];
+                    indices_data[out_idx] = idx;
                 }
             }
         }
@@ -716,14 +715,14 @@ pub fn pool_1d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) 
         unsafe { std::slice::from_raw_parts(src.data as *const f32, src.nelements() as usize) };
 
     // Iterate over each batch and channel
-    let batch_size = src.ne[2] as i64 * src.ne[3] as i64;
+    let batch_size = src.ne[2] * src.ne[3];
     let channels = src.ne[1];
     let input_len = src.ne[0];
 
     for batch in 0..batch_size {
         for ch in 0..channels {
-            let batch_ch = batch * channels as i64 + ch as i64;
-            let input_offset = (batch_ch * input_len as i64) as usize;
+            let batch_ch = batch * channels + ch;
+            let input_offset = (batch_ch * input_len) as usize;
             let output_len = tensor.ne[0] as usize;
 
             for out_pos in 0..output_len {
@@ -736,7 +735,7 @@ pub fn pool_1d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) 
                 if is_max {
                     let mut max_val = f32::NEG_INFINITY;
                     for i in start..end {
-                        let val = unsafe { *(src_data.as_ptr().add(input_offset + i as usize)) };
+                        let val = unsafe { *(src_data.as_ptr().add(input_offset + i)) };
                         if val > max_val {
                             max_val = val;
                         }
@@ -747,7 +746,7 @@ pub fn pool_1d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) 
                     let count = (end - start) as f32;
                     if count > 0.0 {
                         for i in start..end {
-                            sum += unsafe { *(src_data.as_ptr().add(input_offset + i as usize)) };
+                            sum += unsafe { *(src_data.as_ptr().add(input_offset + i)) };
                         }
                         data[out_pos + (batch_ch as usize) * output_len] = sum / count;
                     }
@@ -755,7 +754,7 @@ pub fn pool_1d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) 
                     // Default to max pooling
                     let mut max_val = f32::NEG_INFINITY;
                     for i in start..end {
-                        let val = unsafe { *(src_data.as_ptr().add(input_offset + i as usize)) };
+                        let val = unsafe { *(src_data.as_ptr().add(input_offset + i)) };
                         if val > max_val {
                             max_val = val;
                         }
@@ -807,16 +806,16 @@ pub fn pool_2d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) 
 
     for batch in 0..batch_size {
         for ch in 0..channels {
-            let batch_ch = batch as i64 * channels as i64 + ch as i64;
-            let dst_hw = dst_h as i64 * dst_w as i64;
-            let src_hw = src_h as i64 * src_w as i64;
+            let batch_ch = batch * channels + ch;
+            let dst_hw = dst_h * dst_w;
+            let src_hw = src_h * src_w;
 
             for dst_y in 0..dst_h {
                 for dst_x in 0..dst_w {
-                    let src_y_start = (dst_y as i64 * stride_h - padding_h).max(0);
-                    let src_x_start = (dst_x as i64 * stride_w - padding_w).max(0);
-                    let src_y_end = (src_y_start + ksize_h).min(src_h as i64);
-                    let src_x_end = (src_x_start + ksize_w).min(src_w as i64);
+                    let src_y_start = (dst_y * stride_h - padding_h).max(0);
+                    let src_x_start = (dst_x * stride_w - padding_w).max(0);
+                    let src_y_end = (src_y_start + ksize_h).min(src_h);
+                    let src_x_end = (src_x_start + ksize_w).min(src_w);
 
                     let src_y_start = src_y_start as usize;
                     let src_y_end = src_y_end as usize;
@@ -831,9 +830,9 @@ pub fn pool_2d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) 
                         let mut max_val = f32::NEG_INFINITY;
                         for src_y in src_y_start..src_y_end {
                             for src_x in src_x_start..src_x_end {
-                                let src_idx = (batch_ch as usize * src_hw as usize
+                                let src_idx = batch_ch as usize * src_hw as usize
                                     + src_y * src_w as usize
-                                    + src_x) as usize;
+                                    + src_x;
                                 let val = unsafe { *(src_data.as_ptr().add(src_idx)) };
                                 if val > max_val {
                                     max_val = val;
@@ -847,10 +846,9 @@ pub fn pool_2d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) 
                         if count > 0.0 {
                             for src_y in src_y_start..src_y_end {
                                 for src_x in src_x_start..src_x_end {
-                                    let src_idx = (batch_ch as usize * src_hw as usize
+                                    let src_idx = batch_ch as usize * src_hw as usize
                                         + src_y * src_w as usize
-                                        + src_x)
-                                        as usize;
+                                        + src_x;
                                     sum += unsafe { *(src_data.as_ptr().add(src_idx)) };
                                 }
                             }
@@ -861,9 +859,9 @@ pub fn pool_2d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) 
                         let mut max_val = f32::NEG_INFINITY;
                         for src_y in src_y_start..src_y_end {
                             for src_x in src_x_start..src_x_end {
-                                let src_idx = (batch_ch as usize * src_hw as usize
+                                let src_idx = batch_ch as usize * src_hw as usize
                                     + src_y * src_w as usize
-                                    + src_x) as usize;
+                                    + src_x;
                                 let val = unsafe { *(src_data.as_ptr().add(src_idx)) };
                                 if val > max_val {
                                     max_val = val;
@@ -1275,7 +1273,7 @@ pub fn rwwk_wkv7(tensor: &mut crate::Tensor, src: &crate::Tensor) {
     let mut state = 0.0;
     for (i, elem) in data.iter_mut().enumerate() {
         if i < src_data.len() {
-            state = state + src_data[i];
+            state += src_data[i];
             *elem = state.exp().tanh();
         }
     }

@@ -116,9 +116,9 @@ pub fn execute_conv_2d_f32(
                     let src_val = if sy >= 0 && sy < src_h && sx >= 0 && sx < src_w {
                         let src_ptr = unsafe {
                             (src_data.as_ptr() as *const u8)
-                                .add(batch_n as usize * src.nb[3] as usize)
-                                .add(sx as usize * src.nb[0] as usize)
-                                .add(ic as usize * src.nb[2] as usize)
+                                .add(batch_n as usize * src.nb[3])
+                                .add(sx as usize * src.nb[0])
+                                .add(ic as usize * src.nb[2])
                                 as *const f32
                         };
                         unsafe { *src_ptr }
@@ -143,10 +143,10 @@ pub fn execute_conv_2d_f32(
             }
 
             // Write to output using offset calculation
-            let dst_offset = (src_x as usize) * dst.nb[0] as usize
-                + (src_y as usize) * dst.nb[1] as usize
-                + (oc as usize) * dst.nb[2] as usize
-                + (batch_n as usize) * dst.nb[3] as usize;
+            let dst_offset = (src_x as usize) * dst.nb[0]
+                + (src_y as usize) * dst.nb[1]
+                + (oc as usize) * dst.nb[2]
+                + (batch_n as usize) * dst.nb[3];
 
             dst_data[dst_offset] += sum;
         }
@@ -213,9 +213,9 @@ pub fn execute_conv_2d_f16_f32(
                     let src_val = if sy >= 0 && sy < src_h && sx >= 0 && sx < src_w {
                         let src_ptr = unsafe {
                             (src_data.as_ptr() as *const u8)
-                                .add(batch_n as usize * src.nb[3] as usize)
-                                .add(sx as usize * src.nb[0] as usize)
-                                .add(ic as usize * src.nb[2] as usize)
+                                .add(batch_n as usize * src.nb[3])
+                                .add(sx as usize * src.nb[0])
+                                .add(ic as usize * src.nb[2])
                                 as *const f32
                         };
                         unsafe { *src_ptr }
@@ -237,10 +237,10 @@ pub fn execute_conv_2d_f16_f32(
                 sum += patch_f32[kn as usize] * k_val;
             }
 
-            let dst_offset = (src_x as usize) * dst.nb[0] as usize
-                + (src_y as usize) * dst.nb[1] as usize
-                + (oc as usize) * dst.nb[2] as usize
-                + (batch_n as usize) * dst.nb[3] as usize;
+            let dst_offset = (src_x as usize) * dst.nb[0]
+                + (src_y as usize) * dst.nb[1]
+                + (oc as usize) * dst.nb[2]
+                + (batch_n as usize) * dst.nb[3];
 
             dst_data[dst_offset] += sum;
         }
@@ -311,9 +311,9 @@ pub fn execute_conv_2d_dw(
                     if sy >= 0 && sy < src_h && sx >= 0 && sx < src_w {
                         let src_ptr = unsafe {
                             (src_data.as_ptr() as *const u8)
-                                .add(batch_n as usize * src.nb[3] as usize)
-                                .add(sx as usize * src.nb[0] as usize)
-                                .add(c_idx as usize * src.nb[2] as usize)
+                                .add(batch_n as usize * src.nb[3])
+                                .add(sx as usize * src.nb[0])
+                                .add(c_idx as usize * src.nb[2])
                                 as *const f32
                         };
                         let k_idx = (kx + ky * knl_w + c_idx * knl_w * knl_h) as usize;
@@ -322,10 +322,10 @@ pub fn execute_conv_2d_dw(
                 }
             }
 
-            let dst_offset = (src_x as usize) * dst.nb[0] as usize
-                + (src_y as usize) * dst.nb[1] as usize
-                + (c_idx as usize) * dst.nb[2] as usize
-                + (batch_n as usize) * dst.nb[3] as usize;
+            let dst_offset = (src_x as usize) * dst.nb[0]
+                + (src_y as usize) * dst.nb[1]
+                + (c_idx as usize) * dst.nb[2]
+                + (batch_n as usize) * dst.nb[3];
 
             dst_data[dst_offset] += sum;
         }
@@ -376,7 +376,7 @@ pub fn execute_conv_transpose_1d_f32(
     let ir1 = (ir0 + dr).min(nr);
 
     for i1 in ir0..ir1 {
-        let dst_base = (i1 as usize) * dst.nb[1] as usize;
+        let dst_base = (i1 as usize) * dst.nb[1];
 
         for i10 in 0..l {
             for i00 in 0..k {
@@ -429,7 +429,7 @@ pub fn execute_conv_transpose_1d_f16_f32(
     let ir1 = (ir0 + dr).min(nr);
 
     for i1 in ir0..ir1 {
-        let dst_base = (i1 as usize) * dst.nb[1] as usize;
+        let dst_base = (i1 as usize) * dst.nb[1];
 
         for i10 in 0..l {
             for i00 in 0..k {
@@ -439,7 +439,7 @@ pub fn execute_conv_transpose_1d_f16_f32(
                     for ic in 0..cin {
                         let src_idx = (i10 * l + i1) as usize * n as usize + ic as usize;
                         let src_val = src_data[src_idx];
-                        let k_idx = (i00 * cout * cin + ic * cout + i1 as i64) as usize;
+                        let k_idx = (i00 * cout * cin + ic * cout + i1) as usize;
                         let k_val = Fp16(kernel_data[k_idx]).to_f32();
                         sum += src_val * k_val;
                     }
@@ -495,7 +495,7 @@ pub fn execute_conv_transpose_2d_f32(
     let ip1 = (ip0 + dp).min(np);
 
     for i2 in ip0..ip1 {
-        let _dst_base = (i2 as usize) * dst.nb[2] as usize;
+        let _dst_base = (i2 as usize) * dst.nb[2];
 
         for i11 in 0..sh {
             for i10 in 0..sw {
@@ -519,8 +519,7 @@ pub fn execute_conv_transpose_2d_f32(
                                 + i01 * (cout * cin)
                                 + i2_us as i64 * cin
                                 + i11_us as i64) as usize;
-                            dst_data[dst_y as usize * dst.nb[1] as usize
-                                + dst_x as usize * dst.nb[0] as usize] +=
+                            dst_data[dst_y as usize * dst.nb[1] + dst_x as usize * dst.nb[0]] +=
                                 src_val * kernel_data[k_idx2];
                         }
                     }
@@ -563,7 +562,7 @@ pub fn execute_conv_transpose_2d_f16_f32(
     let ip1 = (ip0 + dp).min(np);
 
     for i2 in ip0..ip1 {
-        let _dst_base = (i2 as usize) * dst.nb[2] as usize;
+        let _dst_base = (i2 as usize) * dst.nb[2];
 
         for i11 in 0..sh {
             for i10 in 0..sw {
@@ -586,8 +585,8 @@ pub fn execute_conv_transpose_2d_f16_f32(
                                     as usize],
                             )
                             .to_f32();
-                            dst_data[dst_y as usize * dst.nb[1] as usize
-                                + dst_x as usize * dst.nb[0] as usize] += src_val * k_val;
+                            dst_data[dst_y as usize * dst.nb[1] + dst_x as usize * dst.nb[0]] +=
+                                src_val * k_val;
                         }
                     }
                 }
@@ -683,9 +682,9 @@ pub fn execute_conv_transpose_backward_input_1d_f32(
     ith: usize,
     nth: usize,
 ) {
-    let k = kernel.ne[0] as i64;
-    let cout = kernel.ne[1] as i64;
-    let cin = kernel.ne[2] as i64;
+    let k = kernel.ne[0];
+    let cout = kernel.ne[1];
+    let cin = kernel.ne[2];
     let l_in = dst.ne[0]; // sequence length of input (dst)
     let l_out = src.ne[0]; // sequence length of output (src)
     let n = src.ne[1]; // batch
@@ -747,9 +746,7 @@ pub fn execute_conv_transpose_backward_input_1d_f32(
                     )
                 };
 
-                let k_val = kernel_data[(k_idx as usize * cout as usize * cin as usize
-                    + c_out as usize * cin as usize
-                    + ic as usize) as usize];
+                let k_val = kernel_data[((k_idx * cout + c_out) * cin + ic) as usize];
 
                 grad += src_grad * k_val;
             }
@@ -774,10 +771,10 @@ pub fn execute_conv_transpose_backward_input_2d_f32(
     ith: usize,
     nth: usize,
 ) {
-    let kw = kernel.ne[0] as i64;
-    let kh = kernel.ne[1] as i64;
-    let cout = kernel.ne[2] as i64;
-    let cin = kernel.ne[3] as i64;
+    let kw = kernel.ne[0];
+    let kh = kernel.ne[1];
+    let cout = kernel.ne[2];
+    let cin = kernel.ne[3];
     let sw = dst.ne[0]; // spatial width of input
     let sh = dst.ne[1]; // spatial height of input
     let n = src.ne[3]; // batch
@@ -837,10 +834,7 @@ pub fn execute_conv_transpose_backward_input_2d_f32(
                     };
 
                     let k_val =
-                        kernel_data[(kx as usize * kh as usize * cout as usize * cin as usize
-                            + ky as usize * cout as usize * cin as usize
-                            + c_out as usize * cin as usize
-                            + ic as usize) as usize];
+                        kernel_data[((kx * kh + ky) * cout * cin + c_out * cin + ic) as usize];
 
                     grad += src_val * k_val;
                 }
@@ -867,8 +861,8 @@ pub fn execute_conv_transpose_backward_kernel_1d_f32(
     nth: usize,
 ) {
     let k = params.kernel_size as i64;
-    let cout = dst.ne[1] as i64;
-    let cin = dst.ne[2] as i64;
+    let cout = dst.ne[1];
+    let cin = dst.ne[2];
     let l_in = src.ne[0];
     let l_out = src_grad.ne[0];
     let _n = src.ne[1];
@@ -888,7 +882,7 @@ pub fn execute_conv_transpose_backward_kernel_1d_f32(
 
     // Parallelize over kernel elements
     let total_k = k * cout * cin;
-    let k_per_thread = (total_k as i64 + nth as i64 - 1) / nth as i64;
+    let k_per_thread = (total_k + nth as i64 - 1) / nth as i64;
     let k_start = (ith as i64) * k_per_thread;
     let k_end = (k_start + k_per_thread).min(total_k);
 
@@ -940,10 +934,10 @@ pub fn execute_conv_transpose_backward_kernel_2d_f32(
     ith: usize,
     nth: usize,
 ) {
-    let kw = dst.ne[0] as i64;
-    let kh = dst.ne[1] as i64;
-    let cout = dst.ne[2] as i64;
-    let cin = dst.ne[3] as i64;
+    let kw = dst.ne[0];
+    let kh = dst.ne[1];
+    let cout = dst.ne[2];
+    let cin = dst.ne[3];
     let sw = src.ne[0];
     let sh = src.ne[1];
     let _n = src.ne[3];
@@ -963,7 +957,7 @@ pub fn execute_conv_transpose_backward_kernel_2d_f32(
 
     // Parallelize over kernel elements
     let total_k = kw * kh * cout * cin;
-    let k_per_thread = (total_k as i64 + nth as i64 - 1) / nth as i64;
+    let k_per_thread = (total_k + nth as i64 - 1) / nth as i64;
     let k_start = (ith as i64) * k_per_thread;
     let k_end = (k_start + k_per_thread).min(total_k);
 
@@ -1009,7 +1003,7 @@ pub fn execute_conv_transpose_backward_kernel_2d_f32(
             }
         }
 
-        let k_idx = ((kx * kh + ky) * cout + c_out) * cin + c_in as i64;
+        let k_idx = ((kx * kh + ky) * cout + c_out) * cin + c_in;
         dst_data[k_idx as usize] = grad;
     }
 }
@@ -1029,8 +1023,8 @@ pub fn execute_depthwise_conv_backward_input_1d_f32(
     ith: usize,
     nth: usize,
 ) {
-    let k = kernel.ne[0] as i64;
-    let c = kernel.ne[1] as i64;
+    let k = kernel.ne[0];
+    let c = kernel.ne[1];
     let l_in = dst.ne[0];
     let l_out = src.ne[0];
     let n = src.ne[1];
@@ -1080,7 +1074,7 @@ pub fn execute_depthwise_conv_backward_input_1d_f32(
                 )
             };
 
-            let k_val = kernel_data[(k_idx as usize * c as usize + ic as usize) as usize];
+            let k_val = kernel_data[(k_idx * c + ic) as usize];
             grad += grad_val * k_val;
         }
 
@@ -1102,9 +1096,9 @@ pub fn execute_depthwise_conv_backward_input_2d_f32(
     ith: usize,
     nth: usize,
 ) {
-    let kw = kernel.ne[0] as i64;
-    let kh = kernel.ne[1] as i64;
-    let c = kernel.ne[2] as i64;
+    let kw = kernel.ne[0];
+    let kh = kernel.ne[1];
+    let c = kernel.ne[2];
     let sw = dst.ne[0];
     let sh = dst.ne[1];
     let n = src.ne[3];
@@ -1159,8 +1153,7 @@ pub fn execute_depthwise_conv_backward_input_2d_f32(
                     )
                 };
 
-                let k_val = kernel_data[((kx as usize * kh as usize + ky as usize) * c as usize
-                    + ic as usize) as usize];
+                let k_val = kernel_data[((kx * kh + ky) * c + ic) as usize];
                 grad += grad_val * k_val;
             }
         }
@@ -1183,8 +1176,8 @@ pub fn execute_depthwise_conv_backward_kernel_1d_f32(
     ith: usize,
     nth: usize,
 ) {
-    let k = dst.ne[0] as i64;
-    let c = dst.ne[1] as i64;
+    let k = dst.ne[0];
+    let c = dst.ne[1];
     let l_in = src.ne[0];
     let l_out = src_grad.ne[0];
     let _n = src.ne[1];
@@ -1203,7 +1196,7 @@ pub fn execute_depthwise_conv_backward_kernel_1d_f32(
     }
 
     let total = k * c;
-    let per_thread = (total as i64 + nth as i64 - 1) / nth as i64;
+    let per_thread = (total + nth as i64 - 1) / nth as i64;
     let start = (ith as i64) * per_thread;
     let end = (start + per_thread).min(total);
 
@@ -1249,9 +1242,9 @@ pub fn execute_depthwise_conv_backward_kernel_2d_f32(
     ith: usize,
     nth: usize,
 ) {
-    let kw = dst.ne[0] as i64;
-    let kh = dst.ne[1] as i64;
-    let c = dst.ne[2] as i64;
+    let kw = dst.ne[0];
+    let kh = dst.ne[1];
+    let c = dst.ne[2];
     let w = src.ne[0];
     let h = src.ne[1];
     let _n = src.ne[3];
@@ -1270,7 +1263,7 @@ pub fn execute_depthwise_conv_backward_kernel_2d_f32(
     }
 
     let total = kw * kh * c;
-    let per_thread = (total as i64 + nth as i64 - 1) / nth as i64;
+    let per_thread = (total + nth as i64 - 1) / nth as i64;
     let start = (ith as i64) * per_thread;
     let end = (start + per_thread).min(total);
 

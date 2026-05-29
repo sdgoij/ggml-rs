@@ -18,7 +18,7 @@
 //! - [x] `opt_forward` / `opt_backward` methods
 //! - [x] `opt_epoch` / `opt_fit` methods
 //! - [x] Graph wiring — `eval_graph_compute` wires build_forward, graph_compute,
-//!      build_backward, graph_compute_backward, and optimizer steps
+//!   build_backward, graph_compute_backward, and optimizer steps
 
 use crate::backend::cpu::optim::{GradientAccumulator, LearningRateScheduler, OptResult};
 #[allow(unused_imports)]
@@ -684,7 +684,7 @@ impl OptState {
             let raw = Box::into_raw(tensor_box);
             // Safety: raw is valid because we just created it
             unsafe {
-                (*raw).flags |= crate::TensorFlags::LOSS.bits() as i32;
+                (*raw).flags |= crate::TensorFlags::LOSS.bits();
             }
             self.loss_tensor = raw;
         }

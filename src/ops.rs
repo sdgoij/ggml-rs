@@ -19,8 +19,7 @@ pub fn dup(_src: &Tensor) -> Tensor {
 
 /// Duplicate tensor in-place (returns a view)
 pub fn dup_inplace(_src: &Tensor) -> Tensor {
-    let mut tensor = _src.clone();
-    tensor
+    _src.clone()
 }
 
 /// Element-wise absolute value
@@ -235,13 +234,13 @@ pub fn sub_inplace(a: &Tensor, b: &Tensor) -> Tensor {
 pub fn mul(a: &Tensor, b: &Tensor) -> Tensor {
     // Compute broadcast shape: max of each dimension
     let mut ne = [0i64; 4];
-    for i in 0..4 {
-        ne[i] = if a.ne[i] > 0 && b.ne[i] > 0 {
-            std::cmp::max(a.ne[i], b.ne[i])
-        } else if a.ne[i] > 0 {
-            a.ne[i]
+    for (ne, (&a_dim, &b_dim)) in ne.iter_mut().zip(a.ne.iter().zip(b.ne.iter())) {
+        *ne = if a_dim > 0 && b_dim > 0 {
+            std::cmp::max(a_dim, b_dim)
+        } else if a_dim > 0 {
+            a_dim
         } else {
-            b.ne[i]
+            b_dim
         };
     }
     let mut result = Tensor::new(b.type_, &ne);
@@ -1622,22 +1621,22 @@ pub fn compute_softmax(
     let len = total_elements.min(a.len());
 
     let mut max_val = f32::NEG_INFINITY;
-    for i in 0..len {
-        max_val = max_val.max(a[i]);
+    for &val in a.iter().take(len) {
+        max_val = max_val.max(val);
     }
 
     // Compute exp(x - max) and sum
     let mut sum = 0.0;
-    for i in 0..len {
-        let exp_val = (a[i] - max_val).exp();
-        dst[i] = exp_val;
+    for (d, &val) in dst.iter_mut().zip(a.iter().take(len)) {
+        let exp_val = (val - max_val).exp();
+        *d = exp_val;
         sum += exp_val;
     }
 
     // Normalize
     let inv_sum = if sum > 0.0 { 1.0 / sum } else { 1.0 };
-    for i in 0..len {
-        dst[i] *= inv_sum;
+    for d in dst.iter_mut().take(len) {
+        *d *= inv_sum;
     }
 }
 

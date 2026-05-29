@@ -77,10 +77,7 @@ impl GgufWriter {
 
         let data_offset = self.position;
         let bytes = unsafe {
-            std::slice::from_raw_parts(
-                data.as_ptr() as *const u8,
-                data.len() * std::mem::size_of::<T>(),
-            )
+            std::slice::from_raw_parts(data.as_ptr() as *const u8, std::mem::size_of_val(data))
         };
 
         self.writer.write_all(bytes)?;
@@ -852,7 +849,7 @@ impl GgufWriter {
 impl crate::gguf::types::GgufTensorInfo {
     /// Get the size in bytes of this tensor's data
     pub fn nbytes(&self) -> usize {
-        if self.ne.iter().any(|&n| n == 0) {
+        if self.ne.contains(&0) {
             return 0;
         }
 
@@ -861,7 +858,7 @@ impl crate::gguf::types::GgufTensorInfo {
 
         if self.type_.is_quantized() {
             let total_elements: i64 = self.ne[..self.n_dims].iter().product();
-            let num_blocks = (total_elements as usize + block_size - 1) / block_size;
+            let num_blocks = (total_elements as usize).div_ceil(block_size);
             num_blocks * block_size
         } else {
             let total_elements: i64 = self.ne[..self.n_dims].iter().product();

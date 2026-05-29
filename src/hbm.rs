@@ -568,10 +568,7 @@ fn discover_large_page() -> HbmMemoryInfo {
 
 /// Discover available HBM types on the system
 pub fn discover_hbm_types() -> Vec<HbmType> {
-    let mut types = Vec::new();
-
-    // Always have default HBM type available (regular RAM treated as HBM)
-    types.push(HbmType::Default);
+    let mut types = vec![HbmType::Default];
 
     #[cfg(target_os = "macos")]
     {
@@ -850,7 +847,7 @@ fn allocate_aligned(size: usize, alignment: usize) -> Result<*mut u8, HbmError> 
         let ptr = std::alloc::alloc(std::alloc::Layout::from_size_align_unchecked(
             aligned_size,
             alignment,
-        )) as *mut u8;
+        ));
 
         if !ptr.is_null() {
             // Zero-initialize the memory

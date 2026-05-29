@@ -144,19 +144,18 @@ impl TaskGraph {
         let mut dependents: HashMap<usize, Vec<usize>> = HashMap::new();
 
         // Initialize in-degrees
-        for (&id, _) in &self.tasks {
+        for &id in self.tasks.keys() {
             in_degree.entry(id).or_insert(0);
         }
 
         // Calculate in-degrees and build reverse mapping
         for task in self.tasks.values() {
             for dep in &task.dependencies {
-                in_degree.entry(task.id).or_insert(0);
-                *in_degree.entry(task.id).or_insert(0) += 1;
-                dependents
-                    .entry(*dep)
-                    .or_insert_with(Vec::new)
-                    .push(task.id);
+                in_degree
+                    .entry(task.id)
+                    .and_modify(|e| *e += 1)
+                    .or_insert(1);
+                dependents.entry(*dep).or_default().push(task.id);
             }
         }
 

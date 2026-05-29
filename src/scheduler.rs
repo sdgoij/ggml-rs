@@ -64,7 +64,7 @@ impl BackendSchedule {
             .and_then(|&backend_idx| {
                 self.backend_data
                     .get(backend_idx)
-                    .and_then(|data| data.iter().find(|&&p| p != std::ptr::null_mut()).copied())
+                    .and_then(|data| data.iter().find(|&&p| !p.is_null()).copied())
             })
     }
 
@@ -215,13 +215,7 @@ impl Scheduler {
             return 0;
         }
 
-        // For now, all tensors go to the first (CPU) backend
-        // This can be extended to support GPU backends
-        if !self.backends.is_empty() {
-            0
-        } else {
-            0
-        }
+        0
     }
 
     /// Allocate tensors for a graph across backends
@@ -425,10 +419,7 @@ impl BackendRegistration {
 
 /// Enumerate available backends
 pub fn enumerate_backends() -> Vec<BackendRegistration> {
-    let mut backends = Vec::new();
-
-    // CPU backend
-    backends.push(BackendRegistration::new(
+    let backends = vec![BackendRegistration::new(
         "CPU".to_string(),
         DeviceInfo {
             name: "CPU".to_string(),
@@ -444,7 +435,7 @@ pub fn enumerate_backends() -> Vec<BackendRegistration> {
             buffer_from_host_ptr: true,
             events: true,
         },
-    ));
+    )];
 
     backends
 }

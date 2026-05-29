@@ -22,7 +22,7 @@ const MAX_ROW_SIZE: usize = 4096;
 /// Based on the LlamaYaRNScaledRotaryEmbedding.py implementation.
 fn rope_yarn_ramp(low: f32, high: f32, i0: i64) -> f32 {
     let y = (i0 as f32 / 2.0 - low) / (high - low).max(0.001);
-    1.0 - y.max(0.0).min(1.0)
+    1.0 - y.clamp(0.0, 1.0)
 }
 
 /// Apply YaRN scaling to theta
@@ -200,15 +200,15 @@ fn compute_mrope_cache(
 /// Rotate pairs for Normal RoPE mode
 ///
 /// In Normal mode, adjacent pairs (i, i+1) are rotated together.
-fn rotate_pairs_normal<T: Copy + Default>(
+fn rotate_pairs_normal<T>(
     n_dims: i32,
     n_offset: i64,
     cache: &[f32],
     src_data: &[T],
     dst_data: &mut [T],
 ) where
+    T: Copy + Default + From<f32>,
     f32: From<T>,
-    T: From<f32>,
 {
     for i0 in (0..n_dims).step_by(2) {
         let _ic = i0; // For Normal mode, ic = i0
@@ -227,15 +227,15 @@ fn rotate_pairs_normal<T: Copy + Default>(
 /// Rotate pairs for NeoX/MROPE/IMROPE mode
 ///
 /// In these modes, dimensions (i, i + n_dims/2) are rotated together.
-fn rotate_pairs_neox<T: Copy + Default>(
+fn rotate_pairs_neox<T>(
     n_dims: i32,
     n_dims_half: i32,
     cache: &[f32],
     src_data: &[T],
     dst_data: &mut [T],
 ) where
+    T: Copy + Default + From<f32>,
     f32: From<T>,
-    T: From<f32>,
 {
     for i0 in (0..n_dims).step_by(2) {
         let ic = i0 / 2; // For NeoX mode, ic = i0/2
@@ -253,15 +253,10 @@ fn rotate_pairs_neox<T: Copy + Default>(
 /// Rotate pairs for Vision mode
 ///
 /// In Vision mode, we operate on all ne0 dimensions (not just n_dims).
-fn rotate_pairs_vision<T: Copy + Default>(
-    _ne0: i64,
-    n_dims: i64,
-    cache: &[f32],
-    src_data: &[T],
-    dst_data: &mut [T],
-) where
+fn rotate_pairs_vision<T>(_ne0: i64, n_dims: i64, cache: &[f32], src_data: &[T], dst_data: &mut [T])
+where
+    T: Copy + Default + From<f32>,
     f32: From<T>,
-    T: From<f32>,
 {
     for i0 in (0..n_dims).step_by(2) {
         let cos_theta = cache[i0 as usize];
@@ -301,10 +296,10 @@ pub fn execute_rope_f32(
     let ne2 = src0.ne[2];
     let ne3 = src0.ne[3];
 
-    let nb0 = src0.nb[0] as usize;
-    let nb1 = src0.nb[1] as usize;
-    let nb2 = src0.nb[2] as usize;
-    let nb3 = src0.nb[3] as usize;
+    let nb0 = src0.nb[0];
+    let nb1 = src0.nb[1];
+    let nb2 = src0.nb[2];
+    let nb3 = src0.nb[3];
 
     let src_data =
         unsafe { std::slice::from_raw_parts(src0.data as *const f32, src0.nelements() as usize) };
@@ -345,9 +340,9 @@ pub fn execute_rope_f32(
                 let src_offset = i3 * (nb3 as i64) + i2 * (nb2 as i64) + i1 * (nb1 as i64);
                 let dst_offset = i3 * (nb3 as i64) + i2 * (nb2 as i64) + i1 * (nb1 as i64);
 
-                let src_row_len = (ne0 as usize) * (nb0 as usize / 4);
+                let src_row_len = (ne0 as usize) * (nb0 / 4);
                 let src_row = &src_data[src_offset as usize..src_offset as usize + src_row_len];
-                let dst_row_len = (ne0 as usize) * (nb0 as usize / 4);
+                let dst_row_len = (ne0 as usize) * (nb0 / 4);
                 let dst_ptr = unsafe { (dst.data as *mut u8).add(dst_offset as usize) as *mut f32 };
                 let dst_row = unsafe { std::slice::from_raw_parts_mut(dst_ptr, dst_row_len) };
 
@@ -485,10 +480,10 @@ pub fn execute_rope_f16(
     let ne2 = src0.ne[2];
     let ne3 = src0.ne[3];
 
-    let nb0 = src0.nb[0] as usize;
-    let nb1 = src0.nb[1] as usize;
-    let nb2 = src0.nb[2] as usize;
-    let nb3 = src0.nb[3] as usize;
+    let nb0 = src0.nb[0];
+    let nb1 = src0.nb[1];
+    let nb2 = src0.nb[2];
+    let nb3 = src0.nb[3];
 
     let src_data =
         unsafe { std::slice::from_raw_parts(src0.data as *const u16, src0.nelements() as usize) };
@@ -525,10 +520,10 @@ pub fn execute_rope_f16(
                 let src_offset = i3 * (nb3 as i64) + i2 * (nb2 as i64) + i1 * (nb1 as i64);
                 let dst_offset = i3 * (nb3 as i64) + i2 * (nb2 as i64) + i1 * (nb1 as i64);
 
-                let src_row_f16_len = (ne0 as usize) * (nb0 as usize / 2);
+                let src_row_f16_len = (ne0 as usize) * (nb0 / 2);
                 let src_row_f16 =
                     &src_data[src_offset as usize..src_offset as usize + src_row_f16_len];
-                let dst_row_f16_len = (ne0 as usize) * (nb0 as usize / 2);
+                let dst_row_f16_len = (ne0 as usize) * (nb0 / 2);
                 let dst_ptr = unsafe { (dst.data as *mut u8).add(dst_offset as usize) as *mut u16 };
                 let dst_row_f16 =
                     unsafe { std::slice::from_raw_parts_mut(dst_ptr, dst_row_f16_len) };
@@ -539,33 +534,17 @@ pub fn execute_rope_f16(
                 let mut dst_row_f32 = src_row_f32.clone();
 
                 if is_vision {
-                    let cache = if !mrope_used {
-                        let pos = pos_data[i2 as usize];
-                        compute_rope_cache(
-                            pos as i64,
-                            freq_scale,
-                            freq_factors_ref,
-                            &corr_dims,
-                            ne0,
-                            ext_factor,
-                            attn_factor,
-                            sin_sign,
-                            theta_scale,
-                        )
-                    } else {
-                        let pos = pos_data[i2 as usize];
-                        compute_rope_cache(
-                            pos as i64,
-                            freq_scale,
-                            freq_factors_ref,
-                            &corr_dims,
-                            ne0,
-                            ext_factor,
-                            attn_factor,
-                            sin_sign,
-                            theta_scale,
-                        )
-                    };
+                    let cache = compute_rope_cache(
+                        pos_data[i2 as usize] as i64,
+                        freq_scale,
+                        freq_factors_ref,
+                        &corr_dims,
+                        ne0,
+                        ext_factor,
+                        attn_factor,
+                        sin_sign,
+                        theta_scale,
+                    );
 
                     rotate_pairs_vision(ne0, n_dims as i64, &cache, &src_row_f32, &mut dst_row_f32);
                 } else if mrope_used {

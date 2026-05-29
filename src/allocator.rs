@@ -363,7 +363,7 @@ pub struct VBuffer {
 
 impl VBuffer {
     pub fn new(buft: &BackendBufferType, max_size: usize) -> Self {
-        let buffer = BackendBuffer::new(buft.clone(), max_size, BufferUsage::Any);
+        let buffer = BackendBuffer::new(*buft, max_size, BufferUsage::Any);
         Self {
             buffers: vec![buffer],
             chunks: vec![TallocrChunk::new(max_size)],
@@ -409,11 +409,7 @@ impl VBuffer {
         } else {
             new_size
         };
-        let buffer = BackendBuffer::new(
-            self.buffers.first()?.buft().clone(),
-            new_size,
-            BufferUsage::Any,
-        );
+        let buffer = BackendBuffer::new(*self.buffers.first()?.buft(), new_size, BufferUsage::Any);
         let ci = self.chunks.len();
         self.buffers.push(buffer);
         self.chunks.push(TallocrChunk::new(max_total));

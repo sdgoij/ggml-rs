@@ -435,7 +435,7 @@ impl BlockQ5_Kx16 {
 /// - scales[128]: interleaved 8-bit scales (128 bytes)
 /// - ql[1024]: interleaved low bits (1024 bytes)
 /// - qh[512]: interleaved high bits (512 bytes)
-/// Total: 1678 bytes
+///   Total: 1678 bytes
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct BlockQ6_Kx8 {
