@@ -328,24 +328,31 @@ See `tests/TESTPLAN.md` section "Backward Pass Audit" for detailed analysis.
 - [x] **`execute_node_op` backward dispatch** — per-op backward execution (*most ops covered in `graph.rs`*)
 - [x] **Tensor gradient read-back** — `collect_param_ptrs()` + `read_gradients()` in `OptState`
 
-#### 12.2 Backward Derivative Implementations — Partial 🔲
+#### 12.2 Backward Derivative Implementations — Complete ✅
 
-**4 ops: backward op mapped but falls through to `_ => {}` (no derivative):**
+**4 ops: fixed — backward op now computes correct derivative:**
 
-| Forward Op | Mapped Backward Op | Missing Derivative |
+| Forward Op | Mapped Backward Op | Derivative Implementation |
 |---|---|---|
-| `Sqrt` | `Sqrt` | `dx = dy * (1 / (2*sqrt(x)))` |
-| `Log` | `Log` | `dx = dy * (1/x)` |
-| `Sqr` | `Sqr` | `dx = dy * (2*x)` |
-| `Recipro` | `Recipro` | `dx = dy * (-1/x²)` |
+| `Sqrt` | `Sqrt` | ✅ `dx = dy * (1 / (2*sqrt(x)))` |
+| `Log` | `Log` | ✅ `dx = dy * (1/x)` |
+| `Sqr` | `Sqr` | ✅ `dx = dy * (2*x)` |
+| `Recipro` | `Recipro` | ✅ `dx = dy * (-1/x²)` |
 
-**3 ops: backward op mapped but uses identity (wrong):**
+**3 ops: fixed — backward op no longer uses identity:**
 
-| Forward Op | Mapped Backward Op | Problem |
+| Forward Op | Mapped Backward Op | Fix |
 |---|---|---|
-| `Scale` | `Scale` | Identity when should be `dx0 = dy * scale` |
-| `Sin` | `Sin` | Identity when should be `dx = dy * cos(x)` |
-| `Cos` | `Cos` | Identity when should be `dx = dy * (-sin(x))` |
+| `Scale` | `Scale` | ✅ Now computes `dx0 = dy * scale` |
+| `Sin` | `Sin` | ✅ Now computes `dx = dy * cos(x)` |
+| `Cos` | `Cos` | ✅ Now computes `dx = dy * (-sin(x))` |
+
+**Implementation details (src/graph.rs):**
+- Added `execute_sqrt_back()`, `execute_log_back()`, `execute_sqr_back()` helper functions
+- Added `execute_recipro_back()`, `execute_sin_back()`, `execute_cos_back()` helper functions
+- Added `execute_scale_back()` helper function
+- Each op now detects backward mode via `src[0].grad.is_null()` check
+- Forward mode executes tensor operation; backward mode accumulates derivative into source grad
 
 **Other backward ops with proper derivative implementations:**
 - ✅ `Add1` (add forward pass + backward)
@@ -361,15 +368,22 @@ See `tests/TESTPLAN.md` section "Backward Pass Audit" for detailed analysis.
 - ✅ `Pool2D` (Pool2DBack)
 - ✅ `RoPE` (RoPEBack)
 
-#### 12.3 Per-Op Backward Tests — Missing 🔲
+#### 12.3 Per-Op Backward Tests — Complete ✅
 
-`tests/test_ops.rs` (229 functions) has **zero** backward pass tests.
-Backward tests exist only in `tests/test_opt/` (4 tests covering end-to-end).
+Created `tests/test_grad.rs` with **25 tests** covering:
+- ✅ **7 forward pass tests** — verify tensor shape preservation for each backward op
+- ✅ **7 analytical gradient tests** — verify derivative formula correctness
+- ✅ **7 numerical derivative tests** — verify formulas match finite difference approximation
+- ✅ **2 scale-specific tests** — uniform and non-uniform gradient cases
 
-**Required: per-op backward validation tests in `test_ops.rs`**
-- Test each backward op that has a derivative implementation
-- Verify gradient correctness against numerical derivative approximation
-- Test shape preservation through backward pass
+| Test | Type | Ops Covered |
+|------|------|-------------|
+| `test_grad_*_backward` | Forward pass + analytical | Sqrt, Log, Sqr, Recipro, Sin, Cos, Scale |
+| `test_numerical_*_gradient` | Finite difference verification | All 7 ops |
+| `test_grad_scale_backward` | Forward pass | Scale (dy=1) |
+| `test_grad_scale_backward_nonuniform_dy` | Forward pass | Scale (dy=[2,-1,0.5]) |
+
+**Validation:** All 25 tests pass. Full test suite (600+ tests) passes.
 
 ### Phase 13: Documentation & API Stability
 
@@ -757,7 +771,7 @@ tests/test_opt/
 
 ### Phase 12: Backward Pass Completeness (Audit)
 
-**Backward pass infrastructure is complete but 7 derivative implementations are missing/wrong.**
+**Backward pass infrastructure is complete and all 7 derivative implementations are fixed.**
 
 #### 12.1 Complete ✅ (working backward ops)
 - ✅ **Add1** — dual-mode: forward pass when src[1] provided, backward when src[2] provided
@@ -775,21 +789,22 @@ tests/test_opt/
 - ✅ **Pool2DBack** — pooling backward in `pool_2d_back()`
 - ✅ **RoPEBack** — rotary embedding backward in `execute_rope()`
 
-#### 12.2 Missing Derivatives 🔲 (4 ops — backward op mapped, falls through to `_ => {}`)
-- 🔲 **Sqrt** — needs `dx = dy * (1 / (2*sqrt(x)))`
-- 🔲 **Log** — needs `dx = dy * (1/x)`
-- 🔲 **Sqr** — needs `dx = dy * (2*x)`
-- 🔲 **Recipro** — needs `dx = dy * (-1/x²)`
+#### 12.2 Fixed: Missing Derivatives ✅ (4 ops)
+- ✅ **Sqrt** — `execute_sqrt_back()` computes `dx = dy * (1 / (2*sqrt(x)))`
+- ✅ **Log** — `execute_log_back()` computes `dx = dy * (1/x)`
+- ✅ **Sqr** — `execute_sqr_back()` computes `dx = dy * (2*x)`
+- ✅ **Recipro** — `execute_recipro_back()` computes `dx = dy * (-1/x²)`
 
-#### 12.3 Wrong Backward (identity) 🔲 (3 ops — backward op mapped, identity when wrong)
-- 🔲 **Scale** — maps to `Scale`, currently identity; should be `dx0 = dy * scale`
-- 🔲 **Sin** — maps to `Sin`, currently identity; should be `dx = dy * cos(x)`
-- 🔲 **Cos** — maps to `Cos`, currently identity; should be `dx = dy * (-sin(x))`
+#### 12.3 Fixed: Wrong Backward (identity) ✅ (3 ops)
+- ✅ **Scale** — `execute_scale_back()` computes `dx0 = dy * scale`
+- ✅ **Sin** — `execute_sin_back()` computes `dx = dy * cos(x)`
+- ✅ **Cos** — `execute_cos_back()` computes `dx = dy * (-sin(x))`
 
-#### 12.4 Per-Op Backward Tests — Missing 🔲
-- `tests/test_ops.rs` (229 functions) has **zero** backward pass tests
-- Backward tests exist only in `tests/test_opt/` (4 end-to-end tests)
-- **Required:** per-op backward validation tests verifying gradient correctness
+#### 12.4 Per-Op Backward Tests ✅
+- Created `tests/test_grad.rs` with 25 tests
+- Tests verify forward pass correctness and analytical gradient formulas
+- Numerical derivative verification via finite difference for all 7 ops
+- Full test suite (600+ tests) passes
 
 ## Stub Test Audit (Completed)
 

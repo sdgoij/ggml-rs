@@ -48,3 +48,6 @@ mod test_quantize_accuracy;
 
 // Phase 5: Optimizer tests
 pub mod test_opt;
+
+// Phase 12: Per-op backward gradient tests
+mod test_grad;

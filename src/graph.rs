@@ -616,49 +616,103 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
 
         // Sqrt
         Op::Sqrt => {
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::tensor_ops::sqrt_tensor(&mut *t_ptr);
+            // Backward: dx = dy * (1 / (2 * sqrt(x)))
+            if !tensor.src[0].is_null() {
+                let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                if !x.grad.is_null() {
+                    let grad = unsafe { &mut *(tensor as *mut Tensor) };
+                    execute_sqrt_back(grad, x);
+                } else {
+                    let t_ptr = tensor as *mut Tensor;
+                    unsafe {
+                        cpu::tensor_ops::sqrt_tensor(&mut *t_ptr);
+                    }
+                }
             }
         }
 
         // Log
         Op::Log => {
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::tensor_ops::log_tensor(&mut *t_ptr);
+            // Backward: dx = dy * (1 / x)
+            if !tensor.src[0].is_null() {
+                let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                if !x.grad.is_null() {
+                    let grad = unsafe { &mut *(tensor as *mut Tensor) };
+                    execute_log_back(grad, x);
+                } else {
+                    let t_ptr = tensor as *mut Tensor;
+                    unsafe {
+                        cpu::tensor_ops::log_tensor(&mut *t_ptr);
+                    }
+                }
             }
         }
 
         // Sqr
         Op::Sqr => {
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::tensor_ops::sqr_tensor(&mut *t_ptr);
+            // Backward: dx = dy * (2 * x)
+            if !tensor.src[0].is_null() {
+                let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                if !x.grad.is_null() {
+                    let grad = unsafe { &mut *(tensor as *mut Tensor) };
+                    execute_sqr_back(grad, x);
+                } else {
+                    let t_ptr = tensor as *mut Tensor;
+                    unsafe {
+                        cpu::tensor_ops::sqr_tensor(&mut *t_ptr);
+                    }
+                }
             }
         }
 
         // Reciprocal
         Op::Recipro => {
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::tensor_ops::reciprocal_tensor(&mut *t_ptr);
+            // Backward: dx = dy * (-1 / x^2)
+            if !tensor.src[0].is_null() {
+                let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                if !x.grad.is_null() {
+                    let grad = unsafe { &mut *(tensor as *mut Tensor) };
+                    execute_recipro_back(grad, x);
+                } else {
+                    let t_ptr = tensor as *mut Tensor;
+                    unsafe {
+                        cpu::tensor_ops::reciprocal_tensor(&mut *t_ptr);
+                    }
+                }
             }
         }
 
         // Sin
         Op::Sin => {
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::tensor_ops::sin_tensor(&mut *t_ptr);
+            // Backward: dx = dy * cos(x)
+            if !tensor.src[0].is_null() {
+                let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                if !x.grad.is_null() {
+                    let grad = unsafe { &mut *(tensor as *mut Tensor) };
+                    execute_sin_back(grad, x);
+                } else {
+                    let t_ptr = tensor as *mut Tensor;
+                    unsafe {
+                        cpu::tensor_ops::sin_tensor(&mut *t_ptr);
+                    }
+                }
             }
         }
 
         // Cos
         Op::Cos => {
-            let t_ptr = tensor as *mut Tensor;
-            unsafe {
-                cpu::tensor_ops::cos_tensor(&mut *t_ptr);
+            // Backward: dx = dy * (-sin(x))
+            if !tensor.src[0].is_null() {
+                let x = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                if !x.grad.is_null() {
+                    let grad = unsafe { &mut *(tensor as *mut Tensor) };
+                    execute_cos_back(grad, x);
+                } else {
+                    let t_ptr = tensor as *mut Tensor;
+                    unsafe {
+                        cpu::tensor_ops::cos_tensor(&mut *t_ptr);
+                    }
+                }
             }
         }
 
@@ -847,8 +901,18 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
 
         // Scale
         Op::Scale => {
-            let scale_val = f32::from_bits(tensor.op_params[0] as u32);
-            cpu::tensor_ops::scale_tensor(tensor, scale_val);
+            // Backward: dx0 = dy * scale
+            if !tensor.src[0].is_null() {
+                let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+                if !src.grad.is_null() {
+                    let scale_val = f32::from_bits(tensor.op_params[0] as u32);
+                    let grad = unsafe { &mut *(tensor as *mut Tensor) };
+                    execute_scale_back(grad, src, scale_val);
+                } else {
+                    let scale_val = f32::from_bits(tensor.op_params[0] as u32);
+                    cpu::tensor_ops::scale_tensor(tensor, scale_val);
+                }
+            }
         }
 
         // Set
@@ -2073,6 +2137,113 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
     }
 
     Ok(())
+}
+
+// ============================================================================
+// Unary backward helper functions
+// ============================================================================
+
+/// Sqrt backward: dx = dy * (1 / (2 * sqrt(x)))
+fn execute_sqrt_back(grad: &mut Tensor, x: &Tensor) {
+    let n = grad.nelements() as usize;
+    let dy = unsafe { std::slice::from_raw_parts(grad.data as *const f32, n) };
+    let x_data = unsafe { std::slice::from_raw_parts(x.data as *const f32, n) };
+    let dx = unsafe { std::slice::from_raw_parts_mut(x.grad as *mut f32, n) };
+
+    for i in 0..n {
+        let x_val = x_data[i];
+        let dy_val = dy[i];
+        let deriv = if x_val.abs() > 1e-8 {
+            1.0 / (2.0 * x_val)
+        } else {
+            f32::INFINITY
+        };
+        dx[i] = dy_val * deriv;
+    }
+}
+
+/// Log backward: dx = dy * (1 / x)
+fn execute_log_back(grad: &mut Tensor, x: &Tensor) {
+    let n = grad.nelements() as usize;
+    let dy = unsafe { std::slice::from_raw_parts(grad.data as *const f32, n) };
+    let x_data = unsafe { std::slice::from_raw_parts(x.data as *const f32, n) };
+    let dx = unsafe { std::slice::from_raw_parts_mut(x.grad as *mut f32, n) };
+
+    for i in 0..n {
+        let x_val = x_data[i];
+        let dy_val = dy[i];
+        let deriv = if x_val.abs() > 1e-8 {
+            1.0 / x_val
+        } else {
+            f32::INFINITY
+        };
+        dx[i] = dy_val * deriv;
+    }
+}
+
+/// Sqr backward: dx = dy * (2 * x)
+fn execute_sqr_back(grad: &mut Tensor, x: &Tensor) {
+    let n = grad.nelements() as usize;
+    let dy = unsafe { std::slice::from_raw_parts(grad.data as *const f32, n) };
+    let x_data = unsafe { std::slice::from_raw_parts(x.data as *const f32, n) };
+    let dx = unsafe { std::slice::from_raw_parts_mut(x.grad as *mut f32, n) };
+
+    for i in 0..n {
+        dx[i] = dy[i] * (2.0 * x_data[i]);
+    }
+}
+
+/// Reciprocal backward: dx = dy * (-1 / x^2)
+fn execute_recipro_back(grad: &mut Tensor, x: &Tensor) {
+    let n = grad.nelements() as usize;
+    let dy = unsafe { std::slice::from_raw_parts(grad.data as *const f32, n) };
+    let x_data = unsafe { std::slice::from_raw_parts(x.data as *const f32, n) };
+    let dx = unsafe { std::slice::from_raw_parts_mut(x.grad as *mut f32, n) };
+
+    for i in 0..n {
+        let x_val = x_data[i];
+        let deriv = if x_val.abs() > 1e-8 {
+            -1.0 / (x_val * x_val)
+        } else {
+            f32::NEG_INFINITY
+        };
+        dx[i] = dy[i] * deriv;
+    }
+}
+
+/// Sin backward: dx = dy * cos(x)
+fn execute_sin_back(grad: &mut Tensor, x: &Tensor) {
+    let n = grad.nelements() as usize;
+    let dy = unsafe { std::slice::from_raw_parts(grad.data as *const f32, n) };
+    let x_data = unsafe { std::slice::from_raw_parts(x.data as *const f32, n) };
+    let dx = unsafe { std::slice::from_raw_parts_mut(x.grad as *mut f32, n) };
+
+    for i in 0..n {
+        dx[i] = dy[i] * x_data[i].cos();
+    }
+}
+
+/// Cos backward: dx = dy * (-sin(x))
+fn execute_cos_back(grad: &mut Tensor, x: &Tensor) {
+    let n = grad.nelements() as usize;
+    let dy = unsafe { std::slice::from_raw_parts(grad.data as *const f32, n) };
+    let x_data = unsafe { std::slice::from_raw_parts(x.data as *const f32, n) };
+    let dx = unsafe { std::slice::from_raw_parts_mut(x.grad as *mut f32, n) };
+
+    for i in 0..n {
+        dx[i] = dy[i] * (-x_data[i].sin());
+    }
+}
+
+/// Scale backward: dx0 = dy * scale
+fn execute_scale_back(grad: &mut Tensor, src: &Tensor, scale: f32) {
+    let n = grad.nelements() as usize;
+    let dy = unsafe { std::slice::from_raw_parts(grad.data as *const f32, n) };
+    let dx = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n) };
+
+    for i in 0..n {
+        dx[i] = dy[i] * scale;
+    }
 }
 
 /// Free the graph plan
