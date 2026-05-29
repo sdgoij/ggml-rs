@@ -326,6 +326,8 @@ pub enum Op {
     Sum,
     /// Sum along rows
     SumRows,
+    /// Sum along rows backward
+    SumRowsBack,
     /// Cumulative sum
     Cumsum,
     /// Cumulative sum backward
@@ -338,6 +340,8 @@ pub enum Op {
     Mean,
     /// Argmax along rows
     Argmax,
+    /// Argmax backward
+    ArgmaxBack,
     /// Count equal elements
     CountEqual,
     /// Repeat tensor
@@ -368,8 +372,12 @@ pub enum Op {
     L2NormBack,
     /// Matrix multiplication
     MulMat,
+    /// Matrix multiplication backward
+    MulMatBack,
     /// Indirect matrix multiplication
     MulMatId,
+    /// Indirect matrix multiplication backward
+    MulMatIdBack,
     /// Outer product
     OutProd,
     /// Scale
@@ -551,12 +559,14 @@ impl Op {
             Op::Recipro => "recipro",
             Op::Sum => "sum",
             Op::SumRows => "sum_rows",
+            Op::SumRowsBack => "sum_rows_back",
             Op::Cumsum => "cumsum",
             Op::CumsumBack => "cumsum_back",
             Op::Cummax => "cummax",
             Op::CummaxBack => "cummax_back",
             Op::Mean => "mean",
             Op::Argmax => "argmax",
+            Op::ArgmaxBack => "argmax_back",
             Op::CountEqual => "count_equal",
             Op::Repeat => "repeat",
             Op::RepeatBack => "repeat_back",
@@ -572,7 +582,9 @@ impl Op {
             Op::L2Norm => "l2_norm",
             Op::L2NormBack => "l2_norm_back",
             Op::MulMat => "mul_mat",
+            Op::MulMatBack => "mul_mat_back",
             Op::MulMatId => "mul_mat_id",
+            Op::MulMatIdBack => "mul_mat_id_back",
             Op::OutProd => "out_prod",
             Op::Scale => "scale",
             Op::Set => "set",
@@ -675,12 +687,14 @@ impl Op {
             Op::Recipro => "recip",
             Op::Sum => "∑",
             Op::SumRows => "∑r",
+            Op::SumRowsBack => "∑r_b",
             Op::Cumsum => "cumsum",
             Op::CumsumBack => "cumsum_b",
             Op::Cummax => "cummax",
             Op::CummaxBack => "cummax_b",
             Op::Mean => "mean",
             Op::Argmax => "argmax",
+            Op::ArgmaxBack => "argmax_b",
             Op::CountEqual => "count_eq",
             Op::Repeat => "rep",
             Op::RepeatBack => "rep_back",
@@ -696,7 +710,9 @@ impl Op {
             Op::L2Norm => "l2",
             Op::L2NormBack => "l2_b",
             Op::MulMat => "mm",
+            Op::MulMatBack => "mm_b",
             Op::MulMatId => "mm_id",
+            Op::MulMatIdBack => "mm_id_b",
             Op::OutProd => "outer",
             Op::Scale => "scale",
             Op::Set => "set",

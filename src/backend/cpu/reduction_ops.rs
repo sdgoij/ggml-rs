@@ -372,6 +372,37 @@ pub fn execute_reduction_mean_back(dst_grad: &mut crate::Tensor, src: &crate::Te
     }
 }
 
+/// Execute the backward pass for sum_rows operation
+/// Each element in a row gets `grad / row_size` (uniform distribution)
+pub fn execute_reduction_sum_rows_back(dst_grad: &mut crate::Tensor, src: &crate::Tensor) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_rows = src.ne[n_dims - 2];
+    let row_size = src.ne[n_dims - 1];
+
+    if dst_grad.type_ == crate::Type::F32 && src.type_ == crate::Type::F32 {
+        let grad_data = unsafe {
+            std::slice::from_raw_parts(dst_grad.data as *const f32, dst_grad.nelements() as usize)
+        };
+        let dst_data = unsafe {
+            std::slice::from_raw_parts_mut(dst_grad.data as *mut f32, dst_grad.nelements() as usize)
+        };
+
+        let inv_row_size = 1.0 / row_size as f32;
+
+        for row in 0..n_rows as usize {
+            let start = row * row_size as usize;
+            let grad_val = grad_data[start];
+            for i in 0..row_size as usize {
+                dst_data[start + i] = grad_val * inv_row_size;
+            }
+        }
+    }
+}
+
 /// Execute the backward pass for argmax operation
 /// Gradient flows only to the index that was the maximum
 pub fn execute_reduction_argmax_back(

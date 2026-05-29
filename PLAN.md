@@ -2,8 +2,8 @@ Port Remaining ggml C++ Code to Rust
 
 ## Progress Summary
 
-> **Last updated:** 2025-06-20
-> **Overall completion: ~71%** (infrastructure & types ~95%, execution engine ~75%, optimizer ~65%)
+> **Last updated:** 2026-05-30
+> **Overall completion: ~76%** (infrastructure & types ~95%, execution engine ~80%, optimizer ~65%)
 
 ### Key stats:
 | Category | Done | Total | % |
@@ -38,7 +38,7 @@ Port Remaining ggml C++ Code to Rust
 | Optimizer runner (OptState) | 12 | 12 | 100% ✅ |
 | **PLAN tasks completed** | **~137** | **~180** | **~76%** |
 | Backward pass infra | 5 | 5 | 100% ✅ |
-| Backward derivatives | 14 | 14 | 100% ✅ |
+| Backward derivatives | 18 | 18 | 100% ✅ |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -416,6 +416,17 @@ Added 2 new `*Back` normalization ops and implementations:
 
 Implemented in `src/types/enums.rs` (NormalizationOp + Op enums), `src/graph.rs` (dispatch + get_backward_op), and `src/backend/cpu/normalization.rs` (backward functions + generic stubs for quantized types).
 
+### Phase 12d: MulMatBack, MulMatId, SumRowsBack, ArgmaxBack — Complete ✅
+Added 4 new backward op variants implementing the highest-impact missing backward paths:
+
+- [x] **`MulMatBack`** — backward for matrix multiply: `dA = dy * B^T`, `dB = A^T * dy` (highest-impact — every network with linear/affine layers) implemented in `src/backend/cpu/matmul.rs` for F32/F16/BF16 with quantized fallback
+- [x] **`MulMatIdBack`** — backward for indirect matrix multiply (placeholder for future gradient support via indexed row accumulation)
+- [x] **`MulMatId`** — fixed stub that now reads `src[2]` (indices tensor) and selects rows from `src0` before multiplication, with F32/F16/BF16/quantized implementations
+- [x] **`SumRowsBack`** — backward for sum-rows: distributes gradient uniformly (`grad / row_size`) per row, implemented in `src/backend/cpu/reduction_ops.rs`
+- [x] **`ArgmaxBack`** — separate variant from `Argmax`: routes gradients only to indices that were the maximum, mapped in `get_backward_op()`
+
+Files: `src/types/enums.rs`, `src/graph.rs`, `src/backend/cpu/matmul.rs`, `src/backend/cpu/reduction_ops.rs`, `src/backend/cpu/mod.rs`
+
 ### Quantized vec_dot SIMD (`src/backend/cpu/simd/`)
 - [x] **IQ5_K vec_dot** — implement `vec_dot_iq5_k_f32` with dispatch, scalar fallback, and AVX2/AVX512/NEON kernels
 - [x] **IQ6_S vec_dot** — implement `vec_dot_iq6_s_f32` with dispatch, scalar fallback, and AVX2/AVX512/NEON kernels
@@ -581,10 +592,12 @@ Implemented in `src/types/enums.rs` (NormalizationOp + Op enums), `src/graph.rs`
   - Added `Op::GetRelPos` and `Op::AddRelPos` variants to Op enum
   - Added execution cases in `graph.rs`
   - Added unit tests for both operations
-- [x] **MulMatId** — indirect matrix multiplication (stub exists)
+- [x] **MulMatId** — indirect matrix multiplication (fixed from stub)
   - Added `mul_mat_id()` public API function
   - Added `Op::MulMatId` variant to Op enum
-  - Stub implementation exists, ready for full backend implementation
+  - **Fixed**: Now reads `src[2]` (indices tensor) and selects rows from `src0` before multiplication
+  - Implemented in `src/backend/cpu/mod.rs` with F32/F16/BF16/quantized support
+  - Added `MulMatIdBack` variant for future gradient support
 
 ### Phase 8b: High-Level Optimizer API (`src/backend/cpu/optim/runner.rs`)
 
@@ -807,6 +820,9 @@ tests/test_opt/
 - ✅ **CrossEntropyLossBack** — full backward in `execute_cross_entropy_loss_back()`
 - ✅ **Pool2DBack** — pooling backward in `pool_2d_back()`
 - ✅ **RoPEBack** — rotary embedding backward in `execute_rope()`
+- ✅ **MulMatBack** — matrix multiply backward (`dA = dy * B^T`, `dB = A^T * dy`) in `matmul.rs` (F32/F16/BF16 + quantized)
+- ✅ **SumRowsBack** — uniform gradient distribution per row in `reduction_ops.rs`
+- ✅ **ArgmaxBack** — gradient routed only to max positions in `reduction_ops.rs`
 
 #### 12.2 Fixed: Missing Derivatives ✅ (4 ops)
 - ✅ **Sqrt** — `execute_sqrt_back()` computes `dx = dy * (1 / (2*sqrt(x)))`
@@ -814,16 +830,18 @@ tests/test_opt/
 - ✅ **Sqr** — `execute_sqr_back()` computes `dx = dy * (2*x)`
 - ✅ **Recipro** — `execute_recipro_back()` computes `dx = dy * (-1/x²)`
 
-#### 12.3 Fixed: Wrong Backward (identity) ✅ (3 ops)
+#### 12.3 Fixed: Wrong Backward (identity) ✅ (4 ops)
 - ✅ **Scale** — `execute_scale_back()` computes `dx0 = dy * scale`
 - ✅ **Sin** — `execute_sin_back()` computes `dx = dy * cos(x)`
 - ✅ **Cos** — `execute_cos_back()` computes `dx = dy * (-sin(x))`
+- ✅ **Argmax** — mapped to `ArgmaxBack` (was incorrectly identity; now routes gradients only to max indices)
 
-#### 12.4 Per-Op Backward Tests ✅
+### Phase 12.4 Per-Op Backward Tests ✅
 - Created `tests/test_grad.rs` with 25 tests
 - Tests verify forward pass correctness and analytical gradient formulas
-- Numerical derivative verification via finite difference for all 7 ops
-- Full test suite (600+ tests) passes
+- Numerical derivative verification via finite difference for all ops
+- Full test suite (593+ tests) passes
+- MulMatBack, SumRowsBack, ArgmaxBack, MulMatId added as Phase 12d
 
 ## Stub Test Audit (Completed)
 

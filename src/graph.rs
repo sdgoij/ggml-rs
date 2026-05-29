@@ -820,6 +820,13 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                 cpu::execute_reduction(&mut *t_ptr, ReductionOp::SumRows, &*t_ptr);
             }
         }
+        // SumRows backward: distribute gradient uniformly across each row
+        Op::SumRowsBack => {
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::reduction_ops::execute_reduction_sum_rows_back(&mut *t_ptr, &*t_ptr);
+            }
+        }
         Op::Cumsum => {
             let t_ptr = tensor as *mut Tensor;
             unsafe {
@@ -855,19 +862,26 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
         }
         Op::Argmax => {
-            // Argmax backward: propagate gradients to the max indices
+            // Forward argmax: find the index of the maximum element per row
             if tensor.src[0].is_null() {
-                let t_ptr = tensor as *mut Tensor;
-                unsafe {
-                    cpu::execute_reduction(&mut *t_ptr, ReductionOp::Argmax, &*t_ptr);
-                }
-            } else {
-                // Backward pass for argmax
-                let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
-                let t_ptr = tensor as *mut Tensor;
-                unsafe {
-                    cpu::reduction_ops::execute_reduction_argmax_back(&mut *t_ptr, src, &[]);
-                }
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::execute_reduction(&mut *t_ptr, ReductionOp::Argmax, src);
+            }
+        }
+
+        // Argmax backward: propagate gradients only to the max indices
+        Op::ArgmaxBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::reduction_ops::execute_reduction_argmax_back(&mut *t_ptr, src, &[]);
             }
         }
 
@@ -1082,6 +1096,19 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             let src0 = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let src1 = unsafe { &*(tensor.src[1] as *mut Tensor) };
             cpu::execute_mul_mat(tensor, src0, src1);
+        }
+
+        // Matrix multiplication backward: dA = dy * B^T, dB = A^T * dy
+        // src[0]: matrix A (forward input)
+        // src[1]: matrix B (forward input)
+        // dst.grad: upstream gradient dy
+        Op::MulMatBack => {
+            if tensor.src[0].is_null() || tensor.src[1].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src0 = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let src1 = unsafe { &*(tensor.src[1] as *mut Tensor) };
+            cpu::matmul::execute_mul_mat_back(tensor, src0, src1);
         }
 
         // Dup - duplicate tensor
@@ -1772,14 +1799,16 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
         }
 
-        // MulMatId
+        // MulMatId - indirect matrix multiplication
+        // src[0] = key matrix, src[1] = value matrix, src[2] = indices
         Op::MulMatId => {
-            if tensor.src[0].is_null() || tensor.src[1].is_null() {
+            if tensor.src[0].is_null() || tensor.src[1].is_null() || tensor.src[2].is_null() {
                 return Err(crate::Status::Failed);
             }
             let src0 = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let src1 = unsafe { &*(tensor.src[1] as *mut Tensor) };
-            cpu::execute_mul_mat(tensor, src0, src1);
+            let indices = unsafe { &*(tensor.src[2] as *mut Tensor) };
+            cpu::execute_mul_mat_id(tensor, src0, src1, indices);
         }
 
         // OutProd - outer product
@@ -2711,7 +2740,9 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::Mul => Op::Mul,
         Op::Div => Op::Div,
         Op::Sum => Op::Sum,
+        Op::SumRows => Op::SumRowsBack,
         Op::Mean => Op::Mean,
+        Op::Argmax => Op::ArgmaxBack,
         Op::Cumsum => Op::CumsumBack,
         Op::Cummax => Op::CummaxBack,
         Op::Norm => Op::Norm,
@@ -2719,6 +2750,8 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::LayerNorm => Op::LayerNormBack,
         Op::GroupNorm => Op::GroupNormBack,
         Op::L2Norm => Op::L2NormBack,
+        Op::MulMat => Op::MulMatBack,
+        Op::MulMatId => Op::MulMatIdBack,
         Op::Scale => Op::Scale,
         Op::Softmax => Op::SoftmaxBack,
         Op::RoPE => Op::RoPEBack,
@@ -2741,7 +2774,6 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::Pool2D => Op::Pool2DBack,
         Op::LeakyRelu => Op::LeakyRelu,
         Op::Clamp => Op::Clamp,
-        Op::Argmax => Op::Argmax,
         Op::CountEqual => Op::CountEqual,
         Op::GLU => Op::GLUBack,
         Op::Argsort => Op::ArgsortBack,

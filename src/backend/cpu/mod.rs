@@ -761,3 +761,178 @@ pub fn execute_mul_mat(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &cra
         }
     }
 }
+
+/// Indirect matrix multiplication
+///
+/// For each index `indices[i]`, select row `indices[i]` from src0 and multiply by src1.
+///
+/// - `src0` = key matrix (rows x dim)
+/// - `src1` = value matrix (dim x output_dim)
+/// - `src[2]` = indices tensor
+///
+/// Result: output[i] = src0[indices[i]] * src1
+pub fn execute_mul_mat_id(
+    dst: &mut crate::Tensor,
+    src0: &crate::Tensor,
+    src1: &crate::Tensor,
+    indices: &crate::Tensor,
+) {
+    use crate::types::Type;
+
+    let n_indices = indices.nelements();
+    let dim = src0.ne[1];
+    let output_dim = src1.ne[1];
+
+    // Zero the destination
+    let n_elements = dst.nelements() as usize;
+    for i in 0..n_elements {
+        match dst.type_ {
+            Type::F32 => unsafe {
+                std::ptr::write(dst.data.add(i) as *mut f32, 0.0);
+            },
+            Type::F16 => unsafe {
+                std::ptr::write(dst.data.add(i) as *mut u16, 0);
+            },
+            Type::BF16 => unsafe {
+                std::ptr::write(dst.data.add(i) as *mut u16, 0);
+            },
+            _ => {
+                let nbytes = dst.nbytes();
+                let dst_data =
+                    unsafe { std::slice::from_raw_parts_mut(dst.data as *mut u8, nbytes) };
+                for byte in dst_data.iter_mut() {
+                    *byte = 0;
+                }
+            }
+        }
+    }
+
+    match src0.type_ {
+        Type::F32 => {
+            let src0_data = unsafe {
+                std::slice::from_raw_parts(src0.data as *const f32, src0.nelements() as usize)
+            };
+            let src1_data = unsafe {
+                std::slice::from_raw_parts(src1.data as *const f32, src1.nelements() as usize)
+            };
+            let indices_data = unsafe {
+                std::slice::from_raw_parts(indices.data as *const i32, n_indices as usize)
+            };
+            let dst_data =
+                unsafe { std::slice::from_raw_parts_mut(dst.data as *mut f32, n_elements) };
+
+            let row_size = dim as usize;
+            let out_size = output_dim as usize;
+
+            for (idx, &row_idx) in indices_data.iter().enumerate() {
+                let row_idx = row_idx as usize;
+                let row_start = row_idx * row_size;
+                let out_start = idx * out_size;
+
+                // Multiply single row by matrix: dst[out_start:out_start+out_size] = src0[row_start:row_start+row_size] * src1
+                for j in 0..out_size {
+                    let mut sum = 0.0_f32;
+                    for k in 0..row_size {
+                        sum += src0_data[row_start + k] * src1_data[k * out_size + j];
+                    }
+                    dst_data[out_start + j] = sum;
+                }
+            }
+        }
+        Type::F16 => {
+            let src0_data = unsafe {
+                std::slice::from_raw_parts(src0.data as *const u16, src0.nelements() as usize)
+            };
+            let src1_data = unsafe {
+                std::slice::from_raw_parts(src1.data as *const u16, src1.nelements() as usize)
+            };
+            let indices_data = unsafe {
+                std::slice::from_raw_parts(indices.data as *const i32, n_indices as usize)
+            };
+            let dst_data =
+                unsafe { std::slice::from_raw_parts_mut(dst.data as *mut f32, n_elements) };
+
+            let row_size = dim as usize;
+            let out_size = output_dim as usize;
+
+            for (idx, &row_idx) in indices_data.iter().enumerate() {
+                let row_idx = row_idx as usize;
+                let row_start = row_idx * row_size;
+                let out_start = idx * out_size;
+
+                for j in 0..out_size {
+                    let mut sum = 0.0_f32;
+                    for k in 0..row_size {
+                        sum += crate::Fp16(src0_data[row_start + k]).to_f32()
+                            * crate::Fp16(src1_data[k * out_size + j]).to_f32();
+                    }
+                    dst_data[out_start + j] = sum;
+                }
+            }
+        }
+        Type::BF16 => {
+            let src0_data = unsafe {
+                std::slice::from_raw_parts(src0.data as *const u16, src0.nelements() as usize)
+            };
+            let src1_data = unsafe {
+                std::slice::from_raw_parts(src1.data as *const u16, src1.nelements() as usize)
+            };
+            let indices_data = unsafe {
+                std::slice::from_raw_parts(indices.data as *const i32, n_indices as usize)
+            };
+            let dst_data =
+                unsafe { std::slice::from_raw_parts_mut(dst.data as *mut f32, n_elements) };
+
+            let row_size = dim as usize;
+            let out_size = output_dim as usize;
+
+            for (idx, &row_idx) in indices_data.iter().enumerate() {
+                let row_idx = row_idx as usize;
+                let row_start = row_idx * row_size;
+                let out_start = idx * out_size;
+
+                for j in 0..out_size {
+                    let mut sum = 0.0_f32;
+                    for k in 0..row_size {
+                        sum += crate::Bf16 {
+                            bits: src0_data[row_start + k],
+                        }
+                        .to_f32()
+                            * crate::Bf16 {
+                                bits: src1_data[k * out_size + j],
+                            }
+                            .to_f32();
+                    }
+                    dst_data[out_start + j] = sum;
+                }
+            }
+        }
+        _ => {
+            // Dequantize src0 and src1, then compute
+            let src0_f32 = matmul::dequantize_to_f32(src0);
+            let src1_f32 = matmul::dequantize_to_f32(src1);
+            let indices_data = unsafe {
+                std::slice::from_raw_parts(indices.data as *const i32, n_indices as usize)
+            };
+            let dst_data =
+                unsafe { std::slice::from_raw_parts_mut(dst.data as *mut f32, n_elements) };
+
+            let row_size = dim as usize;
+            let out_size = output_dim as usize;
+
+            for (idx, &row_idx) in indices_data.iter().enumerate() {
+                let row_idx = row_idx as usize;
+                let row_start = row_idx * row_size;
+                let out_start = idx * out_size;
+
+                for j in 0..out_size {
+                    let mut sum = 0.0_f32;
+                    for k in 0..row_size {
+                        sum += src0_f32[row_start + k] * src1_f32[k * out_size + j];
+                    }
+                    dst_data[out_start + j] = sum;
+                }
+            }
+        }
+    }
+}

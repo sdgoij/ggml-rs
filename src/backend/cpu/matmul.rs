@@ -1241,6 +1241,307 @@ pub fn matmul_q2_k_repacked_f32(
     }
 }
 
+/// Execute backward pass for matrix multiplication: C = A * B
+///
+/// Given gradient dC (dy), compute:
+/// - dA = dy * B^T (gradient w.r.t. A)
+/// - dB = A^T * dy (gradient w.r.t. B)
+///
+/// The gradients are accumulated into src0.grad and src1.grad respectively.
+pub fn execute_mul_mat_back(dst: &mut crate::Tensor, src0: &crate::Tensor, src1: &crate::Tensor) {
+    // src0.grad gets dA, src1.grad gets dB
+    // dst holds the upstream gradient dy
+
+    let m = src0.ne[0];
+    let k = src0.ne[1];
+    let n = src1.ne[1];
+
+    let ne0 = src0.nelements() as usize;
+    let ne1 = src1.nelements() as usize;
+
+    // Clear gradient outputs before accumulating
+    let d_a = unsafe { std::slice::from_raw_parts_mut(src0.grad as *mut f32, ne0) };
+    let d_b = unsafe { std::slice::from_raw_parts_mut(src1.grad as *mut f32, ne1) };
+    for v in d_a.iter_mut() {
+        *v = 0.0;
+    }
+    for v in d_b.iter_mut() {
+        *v = 0.0;
+    }
+
+    match src0.type_ {
+        crate::types::Type::F32 => {
+            let src0_data = unsafe {
+                std::slice::from_raw_parts(src0.data as *const f32, src0.nelements() as usize)
+            };
+            let src1_data = unsafe {
+                std::slice::from_raw_parts(src1.data as *const f32, src1.nelements() as usize)
+            };
+            let dy_data = unsafe {
+                std::slice::from_raw_parts(dst.data as *const f32, dst.nelements() as usize)
+            };
+
+            let d_a = unsafe {
+                std::slice::from_raw_parts_mut(src0.grad as *mut f32, src0.nelements() as usize)
+            };
+            let d_b = unsafe {
+                std::slice::from_raw_parts_mut(src1.grad as *mut f32, src1.nelements() as usize)
+            };
+
+            // d_a = dy * B^T: d_a[i,l] += dy[i,j] * B[l,j] for all i, l, j
+            for i in 0..m as usize {
+                let c_offset = i * n as usize;
+                let a_offset = i * k as usize;
+                for l in 0..k as usize {
+                    let mut sum_a = 0.0_f32;
+                    for j in 0..n as usize {
+                        sum_a += dy_data[c_offset + j] * src1_data[l * n as usize + j];
+                    }
+                    d_a[a_offset + l] += sum_a;
+                }
+            }
+
+            // d_b[l,j] += A[i,l] * dy[i,j] for all i, l, j
+            for l in 0..k as usize {
+                let b_offset = l * n as usize;
+                for j in 0..n as usize {
+                    let mut sum_b = 0.0_f32;
+                    for i in 0..m as usize {
+                        sum_b += src0_data[i * k as usize + l] * dy_data[i * n as usize + j];
+                    }
+                    d_b[b_offset + j] += sum_b;
+                }
+            }
+        }
+        crate::types::Type::F16 => {
+            let src0_data = unsafe {
+                std::slice::from_raw_parts(src0.data as *const u16, src0.nelements() as usize)
+            };
+            let src1_data = unsafe {
+                std::slice::from_raw_parts(src1.data as *const u16, src1.nelements() as usize)
+            };
+            let dy_data = unsafe {
+                std::slice::from_raw_parts(dst.data as *const f32, dst.nelements() as usize)
+            };
+
+            let d_a = unsafe {
+                std::slice::from_raw_parts_mut(src0.grad as *mut f32, src0.nelements() as usize)
+            };
+            let d_b = unsafe {
+                std::slice::from_raw_parts_mut(src1.grad as *mut f32, src1.nelements() as usize)
+            };
+
+            for i in 0..m as usize {
+                let c_offset = i * n as usize;
+                let a_offset = i * k as usize;
+                for l in 0..k as usize {
+                    let mut sum_a = 0.0_f32;
+                    for j in 0..n as usize {
+                        sum_a += dy_data[c_offset + j]
+                            * crate::Fp16(src1_data[l * n as usize + j]).to_f32();
+                    }
+                    d_a[a_offset + l] += sum_a;
+                }
+            }
+
+            for l in 0..k as usize {
+                let b_offset = l * n as usize;
+                for j in 0..n as usize {
+                    let mut sum_b = 0.0_f32;
+                    for i in 0..m as usize {
+                        sum_b += crate::Fp16(src0_data[i * k as usize + l]).to_f32()
+                            * dy_data[i * n as usize + j];
+                    }
+                    d_b[b_offset + j] += sum_b;
+                }
+            }
+        }
+        crate::types::Type::BF16 => {
+            let src0_data = unsafe {
+                std::slice::from_raw_parts(src0.data as *const u16, src0.nelements() as usize)
+            };
+            let src1_data = unsafe {
+                std::slice::from_raw_parts(src1.data as *const u16, src1.nelements() as usize)
+            };
+            let dy_data = unsafe {
+                std::slice::from_raw_parts(dst.data as *const f32, dst.nelements() as usize)
+            };
+
+            let d_a = unsafe {
+                std::slice::from_raw_parts_mut(src0.grad as *mut f32, src0.nelements() as usize)
+            };
+            let d_b = unsafe {
+                std::slice::from_raw_parts_mut(src1.grad as *mut f32, src1.nelements() as usize)
+            };
+
+            for i in 0..m as usize {
+                let c_offset = i * n as usize;
+                let a_offset = i * k as usize;
+                for l in 0..k as usize {
+                    let mut sum_a = 0.0_f32;
+                    for j in 0..n as usize {
+                        sum_a += dy_data[c_offset + j]
+                            * crate::Bf16 {
+                                bits: src1_data[l * n as usize + j],
+                            }
+                            .to_f32();
+                    }
+                    d_a[a_offset + l] += sum_a;
+                }
+            }
+
+            for l in 0..k as usize {
+                let b_offset = l * n as usize;
+                for j in 0..n as usize {
+                    let mut sum_b = 0.0_f32;
+                    for i in 0..m as usize {
+                        sum_b += crate::Bf16 {
+                            bits: src0_data[i * k as usize + l],
+                        }
+                        .to_f32()
+                            * dy_data[i * n as usize + j];
+                    }
+                    d_b[b_offset + j] += sum_b;
+                }
+            }
+        }
+        _ => {
+            // For quantized types, dequantize src0 and src1 to f32, compute gradients
+            let src0_f32 = dequantize_to_f32(src0);
+            let src1_f32 = dequantize_to_f32(src1);
+
+            let dy_data = unsafe {
+                std::slice::from_raw_parts(dst.data as *const f32, dst.nelements() as usize)
+            };
+
+            let d_a = unsafe {
+                std::slice::from_raw_parts_mut(src0.grad as *mut f32, src0.nelements() as usize)
+            };
+            let d_b = unsafe {
+                std::slice::from_raw_parts_mut(src1.grad as *mut f32, src1.nelements() as usize)
+            };
+
+            for i in 0..m as usize {
+                let c_offset = i * n as usize;
+                let a_offset = i * k as usize;
+                for l in 0..k as usize {
+                    let mut sum_a = 0.0_f32;
+                    for j in 0..n as usize {
+                        sum_a += dy_data[c_offset + j] * src1_f32[l * n as usize + j];
+                    }
+                    d_a[a_offset + l] += sum_a;
+                }
+            }
+
+            for l in 0..k as usize {
+                let b_offset = l * n as usize;
+                for j in 0..n as usize {
+                    let mut sum_b = 0.0_f32;
+                    for i in 0..m as usize {
+                        sum_b += src0_f32[i * k as usize + l] * dy_data[i * n as usize + j];
+                    }
+                    d_b[b_offset + j] += sum_b;
+                }
+            }
+        }
+    }
+}
+
+/// Helper to dequantize a tensor to f32 data
+pub(crate) fn dequantize_to_f32(tensor: &crate::Tensor) -> Vec<f32> {
+    use crate::types::Type;
+
+    let nelements = tensor.nelements() as usize;
+    let mut data = vec![0.0_f32; nelements];
+
+    match tensor.type_ {
+        Type::F32 => {
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const f32, nelements) };
+            data.copy_from_slice(src_data);
+        }
+        Type::F16 => {
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const u16, nelements) };
+            for (i, &v) in src_data.iter().enumerate() {
+                data[i] = crate::Fp16(v).to_f32();
+            }
+        }
+        Type::BF16 => {
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const u16, nelements) };
+            for (i, &v) in src_data.iter().enumerate() {
+                data[i] = crate::Bf16 { bits: v }.to_f32();
+            }
+        }
+        Type::Q4_0 => {
+            // Inline dequantize for Q4_0: block_size=64, 16 bytes per block
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const u8, tensor.nbytes()) };
+            let block_size = 64usize;
+            let block_bytes = 16usize;
+            let n_blocks = nelements.div_ceil(block_size);
+            for blk in 0..n_blocks {
+                let blk_start = blk * block_bytes;
+                if blk_start + block_bytes > src_data.len() {
+                    break;
+                }
+                let scale_bits =
+                    src_data[blk_start] as u16 | ((src_data[blk_start + 1] as u16) << 8);
+                let scale = crate::Fp16(scale_bits).to_f32();
+                let delta_bits =
+                    src_data[blk_start + 2] as u16 | ((src_data[blk_start + 3] as u16) << 8);
+                let delta = crate::Fp16(delta_bits).to_f32();
+                let q_data = &src_data[blk_start + 4..blk_start + 12];
+                for (q, &q_val) in q_data.iter().enumerate() {
+                    let val_lo = q_val & 0x0F;
+                    let val_hi = q_val >> 4;
+                    let idx = blk * block_size + q * 8;
+                    for b in 0..8 {
+                        let bit = ((if b < 4 { val_lo } else { val_hi }) >> (b % 4)) & 1;
+                        let elem_idx = idx + b;
+                        if elem_idx < nelements {
+                            data[elem_idx] = scale * (bit as f32 * 2.0 - 1.0) + delta;
+                        }
+                    }
+                }
+            }
+        }
+        Type::Q8_0 => {
+            // Inline dequantize for Q8_0: block_size=256, 258 bytes per block
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const u8, tensor.nbytes()) };
+            let block_size = 256usize;
+            let block_bytes = 258usize;
+            let n_blocks = nelements.div_ceil(block_size);
+            for blk in 0..n_blocks {
+                let blk_start = blk * block_bytes;
+                if blk_start + block_bytes > src_data.len() {
+                    break;
+                }
+                let scale_bits =
+                    src_data[blk_start] as u16 | ((src_data[blk_start + 1] as u16) << 8);
+                let scale = crate::Fp16(scale_bits).to_f32();
+                for q in 0..128 {
+                    let idx = blk * block_size + q * 2;
+                    for b in 0..2 {
+                        let elem_idx = idx + b;
+                        if elem_idx < nelements {
+                            let val = (src_data[blk_start + 2 + q * 2 + b] as i16 as i32) << 3;
+                            data[elem_idx] = scale * val as f32;
+                        }
+                    }
+                }
+            }
+        }
+        _ => {
+            // Unknown quantized type: zero-fill
+        }
+    }
+
+    data
+}
+
 /// Error type for repack-aware matmul operations
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatmulRepackError {
