@@ -56,8 +56,14 @@ fn execute_normalization_f32(
         NormalizationOp::GroupNorm => {
             execute_group_norm_f32(dst, src, src_data, eps);
         }
+        NormalizationOp::GroupNormBack => {
+            execute_group_norm_back_f32(dst, src, eps);
+        }
         NormalizationOp::L2Norm => {
             execute_l2_norm_f32(dst, src, src_data, eps);
+        }
+        NormalizationOp::L2NormBack => {
+            execute_l2_norm_back_f32(dst, src, eps);
         }
         _ => {}
     }
@@ -180,6 +186,12 @@ fn execute_normalization_generic(
     match op {
         NormalizationOp::LayerNormBack => {
             execute_layer_norm_back_generic(dst, src, eps);
+        }
+        NormalizationOp::GroupNormBack => {
+            execute_group_norm_back_generic(dst, src, eps);
+        }
+        NormalizationOp::L2NormBack => {
+            execute_l2_norm_back_generic(dst, src, eps);
         }
         _ => {
             let _ = (dst, op, src, eps);
@@ -418,6 +430,18 @@ fn execute_layer_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor,
     // TODO: Implement proper dequantize -> compute -> quantize for quantized types
 }
 
+/// Generic GroupNorm backward for quantized types
+fn execute_group_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let _ = (dst, src, eps);
+    // TODO: Implement proper dequantize -> compute -> quantize for quantized types
+}
+
+/// Generic L2Norm backward for quantized types
+fn execute_l2_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let _ = (dst, src, eps);
+    // TODO: Implement proper dequantize -> compute -> quantize for quantized types
+}
+
 /// Layer normalization (mean-centered)
 fn execute_layer_norm_f32(
     dst: &mut crate::Tensor,
@@ -529,22 +553,23 @@ fn execute_group_norm_f32(
     } else {
         n_channels as usize
     };
-    let n_channels_per_group = (n_channels as usize).div_ceil(n_groups);
+    let n_channels_usize = n_channels as usize;
+    let channel_size_usize = channel_size as usize;
+    let n_channels_per_group = n_channels_usize.div_ceil(n_groups);
 
     for g in 0..n_groups {
         let start = g * n_channels_per_group;
-        let end = (start + n_channels_per_group).min(n_channels as usize);
+        let end = (start + n_channels_per_group).min(n_channels_usize);
         let step = end - start;
+        let total_elements = (step as i64) * channel_size;
 
         // Accumulate statistics over the group
         let mut sum = 0.0;
         let mut sum_sq = 0.0;
-        let total_elements = (step as i64) * channel_size;
 
         for c in start..end {
-            let channel_start = (c as i64) * channel_size;
-            let channel_data =
-                &src_data[channel_start as usize..(channel_start + channel_size) as usize];
+            let cs = (c as i64) * channel_size;
+            let channel_data = &src_data[cs as usize..(cs as usize + channel_size_usize)];
 
             for &x in channel_data {
                 sum += x;
@@ -559,17 +584,16 @@ fn execute_group_norm_f32(
         let inv_stdev = 1.0 / (variance + eps).sqrt();
 
         for c in start..end {
-            let channel_start = (c as i64) * channel_size;
-            let channel_data =
-                &src_data[channel_start as usize..(channel_start + channel_size) as usize];
-            let dst_start = (c as i64) * channel_size;
+            let cs = (c as i64) * channel_size;
+            let channel_data = &src_data[cs as usize..(cs as usize + channel_size_usize)];
+            let dst_start = cs as usize;
 
             let dst_data = unsafe {
                 std::slice::from_raw_parts_mut(dst.data as *mut f32, dst.nelements() as usize)
             };
 
-            for i in 0..channel_size {
-                dst_data[(dst_start + i) as usize] = (channel_data[i as usize] - mean) * inv_stdev;
+            for i in 0..channel_size_usize {
+                dst_data[dst_start + i] = (channel_data[i] - mean) * inv_stdev;
             }
         }
     }
@@ -691,6 +715,226 @@ pub fn normalize_layer_back(x: &[f32], dy: &[f32], dst: &mut [f32], eps: f32) {
 
     for (d, (&dy_val, &xh)) in dst.iter_mut().zip(dy.iter().zip(x_hat.iter())) {
         *d = (dy_val * n_f32 - sum_dy - xh * sum_dy_xhat) * scale;
+    }
+}
+
+/// Compute group normalization backward (gradient computation)
+///
+/// For each group, normalizes like LayerNorm but independently,
+/// so the backward pass operates per-group.
+pub fn normalize_group_back(
+    x: &[f32],
+    dy: &[f32],
+    dst: &mut [f32],
+    eps: f32,
+    n_groups: usize,
+    n_channels: usize,
+    channel_size: usize,
+) {
+    let n_elements = x.len();
+    if n_elements == 0 {
+        return;
+    }
+
+    let n_channels_per_group = n_channels.div_ceil(n_groups);
+
+    // Initialize output gradient to zero
+    for elem in dst.iter_mut() {
+        *elem = 0.0;
+    }
+
+    let channel_size_usize = channel_size;
+    for g in 0..n_groups {
+        let start = g * n_channels_per_group;
+        let end = (start + n_channels_per_group).min(n_channels);
+        let step = end - start;
+        let total_elements = (step as i64) * (channel_size as i64);
+
+        // Accumulate statistics over this group
+        let mut sum = 0.0;
+        let mut sum_sq = 0.0;
+
+        for c in start..end {
+            let channel_start = (c as i64) * (channel_size as i64);
+            let cs: usize = channel_start as usize;
+            let channel_x = &x[cs..(cs + channel_size_usize)];
+            for &x_val in channel_x {
+                sum += x_val;
+                sum_sq += x_val * x_val;
+            }
+        }
+
+        let mean = sum / (total_elements as f32);
+        let variance = sum_sq / (total_elements as f32) - mean * mean;
+        let std = (variance + eps).sqrt();
+        let inv_std = 1.0 / std;
+        let n_f32 = total_elements as f32;
+
+        // Compute x_hat and necessary sums for this group
+        let mut x_hat_vals: Vec<f32> = Vec::with_capacity(total_elements as usize);
+        let mut sum_dy = 0.0;
+        let mut sum_dy_xhat = 0.0;
+
+        for c in start..end {
+            let cs: usize = ((c as i64) * (channel_size as i64)) as usize;
+            let channel_x = &x[cs..(cs + channel_size_usize)];
+            let channel_dy = &dy[cs..(cs + channel_size_usize)];
+
+            for i in 0..channel_size_usize {
+                let x_val = channel_x[i];
+                let dy_val = channel_dy[i];
+                let xh = (x_val - mean) * inv_std;
+                x_hat_vals.push(xh);
+                sum_dy += dy_val;
+                sum_dy_xhat += dy_val * xh;
+            }
+        }
+
+        let scale = 1.0 / (n_f32 * std);
+
+        // Compute gradients for this group
+        let mut xi = 0;
+        for c in start..end {
+            let cs = (c as i64) * (channel_size as i64);
+            let channel_dy = &dy[cs as usize..(cs as usize + channel_size_usize)];
+
+            for i in 0..channel_size_usize {
+                let dy_val = channel_dy[i];
+                let xh = x_hat_vals[xi];
+                let dx_i = (dy_val * n_f32 - sum_dy - xh * sum_dy_xhat) * scale;
+                dst[cs as usize + i] += dx_i;
+                xi += 1;
+            }
+        }
+    }
+}
+
+/// Compute L2 normalization backward (gradient computation)
+///
+/// For L2 normalization: `y = x / ||x||` where `||x|| = sqrt(sum(x²) + eps)`
+/// The gradient is: `dx = dy / ||x|| - x * (x · dy) / ||x||³`
+pub fn normalize_l2_back(x: &[f32], dy: &[f32], dst: &mut [f32], eps: f32) {
+    let n = x.len();
+    if n == 0 {
+        return;
+    }
+
+    let norm = (x.iter().map(|x_val| x_val * x_val).sum::<f32>() + eps).sqrt();
+    let norm3 = norm * norm * norm;
+
+    // Compute dot product x · dy
+    let dot_x_dy: f32 = x.iter().zip(dy.iter()).map(|(&xi, &dyi)| xi * dyi).sum();
+
+    let inv_norm = 1.0 / norm;
+
+    for i in 0..n {
+        let dx_i = dy[i] * inv_norm - x[i] * dot_x_dy / norm3;
+        dst[i] = dx_i;
+    }
+}
+
+/// Execute GroupNorm backward pass in F32
+///
+/// Computes the gradient of the loss with respect to the input x,
+/// given the gradient of the loss with respect to the output y.
+pub fn execute_group_norm_back_f32(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+
+    if n_dims < 3 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+
+    // Read upstream gradient dy from dst.grad
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+
+    // Read forward input x from src.data
+    let x_data = unsafe { std::slice::from_raw_parts(src.data as *const f32, n_elements) };
+
+    // Get gradient output buffer (src.grad)
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+
+    // Get group norm parameters
+    let n_channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+    let n_groups = if src.op_params[0] > 0 {
+        src.op_params[0] as usize
+    } else {
+        n_channels as usize
+    };
+
+    // Use the group normalization backward helper
+    normalize_group_back(
+        x_data,
+        dy_data,
+        grad_data,
+        eps,
+        n_groups,
+        n_channels as usize,
+        channel_size as usize,
+    );
+}
+
+/// Execute L2Norm backward pass in F32
+///
+/// Computes the gradient of the loss with respect to the input x,
+/// given the gradient of the loss with respect to the output y.
+pub fn execute_l2_norm_back_f32(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+
+    // Read upstream gradient dy from dst.grad
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+
+    // Read forward input x from src.data
+    let x_data = unsafe { std::slice::from_raw_parts(src.data as *const f32, n_elements) };
+
+    // Get gradient output buffer (src.grad)
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_x = &x_data[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+        let channel_grad = &mut grad_data[start as usize..(start + channel_size) as usize];
+
+        // Compute L2 norm for this channel
+        let norm = (channel_x.iter().map(|x_val| x_val * x_val).sum::<f32>() + eps).sqrt();
+        let norm3 = norm * norm * norm;
+
+        // Compute dot product x · dy for this channel
+        let dot_x_dy: f32 = channel_x
+            .iter()
+            .zip(channel_dy.iter())
+            .map(|(&xi, &dyi)| xi * dyi)
+            .sum();
+
+        let inv_norm = 1.0 / norm;
+
+        for i in 0..channel_size {
+            let i_usize = i as usize;
+            let dx_i = channel_dy[i_usize] * inv_norm - channel_x[i_usize] * dot_x_dy / norm3;
+            channel_grad[i_usize] = dx_i;
+        }
     }
 }
 

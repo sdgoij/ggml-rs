@@ -360,8 +360,12 @@ pub enum Op {
     LayerNormBack,
     /// Group normalize
     GroupNorm,
+    /// Group normalize backward
+    GroupNormBack,
     /// L2 normalize
     L2Norm,
+    /// L2 normalize backward
+    L2NormBack,
     /// Matrix multiplication
     MulMat,
     /// Indirect matrix multiplication
@@ -564,7 +568,9 @@ impl Op {
             Op::LayerNorm => "layer_norm",
             Op::LayerNormBack => "layer_norm_back",
             Op::GroupNorm => "group_norm",
+            Op::GroupNormBack => "group_norm_back",
             Op::L2Norm => "l2_norm",
+            Op::L2NormBack => "l2_norm_back",
             Op::MulMat => "mul_mat",
             Op::MulMatId => "mul_mat_id",
             Op::OutProd => "out_prod",
@@ -685,8 +691,10 @@ impl Op {
             Op::RMSNormBack => "rms_norm_b",
             Op::LayerNorm => "layer_norm",
             Op::LayerNormBack => "layer_norm_b",
-            Op::GroupNorm => "group_norm",
-            Op::L2Norm => "l2_norm",
+            Op::GroupNorm => "gn",
+            Op::GroupNormBack => "gn_b",
+            Op::L2Norm => "l2",
+            Op::L2NormBack => "l2_b",
             Op::MulMat => "mm",
             Op::MulMatId => "mm_id",
             Op::OutProd => "outer",
@@ -1040,7 +1048,9 @@ pub enum NormalizationOp {
     LayerNorm,
     LayerNormBack,
     GroupNorm,
+    GroupNormBack,
     L2Norm,
+    L2NormBack,
 }
 
 impl NormalizationOp {
@@ -1052,7 +1062,9 @@ impl NormalizationOp {
             NormalizationOp::LayerNorm => "layer_norm",
             NormalizationOp::LayerNormBack => "layer_norm_back",
             NormalizationOp::GroupNorm => "group_norm",
+            NormalizationOp::GroupNormBack => "group_norm_back",
             NormalizationOp::L2Norm => "l2_norm",
+            NormalizationOp::L2NormBack => "l2_norm_back",
         }
     }
 
@@ -1064,7 +1076,9 @@ impl NormalizationOp {
             3 => NormalizationOp::LayerNorm,
             4 => NormalizationOp::LayerNormBack,
             5 => NormalizationOp::GroupNorm,
-            6 => NormalizationOp::L2Norm,
+            6 => NormalizationOp::GroupNormBack,
+            7 => NormalizationOp::L2Norm,
+            8 => NormalizationOp::L2NormBack,
             _ => NormalizationOp::Norm,
         }
     }

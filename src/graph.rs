@@ -908,6 +908,32 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
         }
 
+        // GroupNorm backward
+        Op::GroupNormBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let eps = f32::from_bits(tensor.op_params[1] as u32);
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::normalization::execute_group_norm_back_f32(&mut *t_ptr, src, eps);
+            }
+        }
+
+        // L2Norm backward
+        Op::L2NormBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let eps = f32::from_bits(tensor.op_params[0] as u32);
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::normalization::execute_l2_norm_back_f32(&mut *t_ptr, src, eps);
+            }
+        }
+
         // Softmax
         Op::Softmax => {
             let t_ptr = tensor as *mut Tensor;
@@ -2691,6 +2717,8 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::Norm => Op::Norm,
         Op::RMSNorm => Op::RMSNormBack,
         Op::LayerNorm => Op::LayerNormBack,
+        Op::GroupNorm => Op::GroupNormBack,
+        Op::L2Norm => Op::L2NormBack,
         Op::Scale => Op::Scale,
         Op::Softmax => Op::SoftmaxBack,
         Op::RoPE => Op::RoPEBack,
@@ -3482,6 +3510,14 @@ mod tests {
         assert_eq!(
             get_backward_op(Op::Pool1D, &[0; MAX_OP_PARAMS]),
             Op::Pool1DBack
+        );
+        assert_eq!(
+            get_backward_op(Op::GroupNorm, &[0; MAX_OP_PARAMS]),
+            Op::GroupNormBack
+        );
+        assert_eq!(
+            get_backward_op(Op::L2Norm, &[0; MAX_OP_PARAMS]),
+            Op::L2NormBack
         );
     }
 

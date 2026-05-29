@@ -16,7 +16,7 @@ Port Remaining ggml C++ Code to Rust
 | Binary ops | 22 | 22 | 100% ✅ |
 | Reduction ops (forward) | 5 | 5 | 100% ✅ |
 | Reduction ops (backward) | 4 | 4 | 100% ✅ |
-| Normalization ops (fwd+bwd) | 14 | 14 | 100% ✅ |
+| Normalization ops (fwd+bwd) | 18 | 18 | 100% ✅ |
 | Conv ops (fwd+bwd) | 10 | 10 | 100% ✅ |
 | Flash attention (fwd+bwd+multi) | 3 | 3 | 100% ✅ |
 | GLU ops (fwd+bwd) | 6 | 6 | 100% ✅ |
@@ -408,6 +408,13 @@ Added 7 new `*Back` Op variants and implementations:
 - [x] **`Pool1DBack`** — backward for 1D pooling (gradient routing to pooling positions)
 
 Implemented in `src/types/enums.rs` (Op enum), `src/graph.rs` (dispatch + `get_backward_op`), and `src/backend/cpu/tensor_ops.rs` (backward functions).
+
+### Phase 12c: GroupNorm/L2Norm Backward — Complete ✅
+Added 2 new `*Back` normalization ops and implementations:
+- [x] **`GroupNormBack`** — backward for group normalization (per-group normalization gradient computation)
+- [x] **`L2NormBack`** — backward for L2 normalization (channel-wise L2 norm gradient computation)
+
+Implemented in `src/types/enums.rs` (NormalizationOp + Op enums), `src/graph.rs` (dispatch + get_backward_op), and `src/backend/cpu/normalization.rs` (backward functions + generic stubs for quantized types).
 
 ### Quantized vec_dot SIMD (`src/backend/cpu/simd/`)
 - [x] **IQ5_K vec_dot** — implement `vec_dot_iq5_k_f32` with dispatch, scalar fallback, and AVX2/AVX512/NEON kernels
