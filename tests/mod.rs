@@ -44,6 +44,7 @@ mod test_pool;
 
 // Phase 4: Quantization tests
 mod test_quantize;
+mod test_quantize_accuracy;
 
 // Phase 5: Optimizer tests
 pub mod test_opt;

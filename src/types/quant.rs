@@ -1350,6 +1350,18 @@ impl BlockIQ1S {
     pub const N: usize = 256;
 }
 
+impl Default for BlockIQ1S {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            d_sub: 0,
+            qs: [0; 16],
+            pads: [0; 8],
+            scales: [0; 8],
+        }
+    }
+}
+
 /// IQ1_M quantization block (256 values)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -1385,6 +1397,17 @@ impl BlockIQ2XXS {
     pub const N: usize = 256;
 }
 
+impl Default for BlockIQ2XXS {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            d_sub: 0,
+            qs: [0; 38],
+            scales: [0; 6],
+        }
+    }
+}
+
 /// IQ2XS quantization block (256 values)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -1401,6 +1424,17 @@ unsafe impl Zeroable for BlockIQ2XS {}
 impl BlockIQ2XS {
     pub const SIZE: usize = 2 + 2 + 38 + 6; // = 48
     pub const N: usize = 256;
+}
+
+impl Default for BlockIQ2XS {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            d_sub: 0,
+            qs: [0; 38],
+            scales: [0; 6],
+        }
+    }
 }
 
 /// IQ2_S quantization block (256 values)
@@ -1421,6 +1455,17 @@ impl BlockIQ2S {
     pub const N: usize = 256;
 }
 
+impl Default for BlockIQ2S {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            d_sub: 0,
+            qs: [0; 48],
+            scales: [0; 16],
+        }
+    }
+}
+
 /// IQ3_XXS quantization block (256 values)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -1439,6 +1484,17 @@ impl BlockIQ3XXS {
     pub const N: usize = 256;
 }
 
+impl Default for BlockIQ3XXS {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            d_sub: 0,
+            qs: [0; 50],
+            scales: [0; 6],
+        }
+    }
+}
+
 /// IQ3_S quantization block (256 values)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -1455,6 +1511,17 @@ unsafe impl Zeroable for BlockIQ3S {}
 impl BlockIQ3S {
     pub const SIZE: usize = 2 + 2 + 50 + 8; // = 62
     pub const N: usize = 256;
+}
+
+impl Default for BlockIQ3S {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            d_sub: 0,
+            qs: [0; 50],
+            scales: [0; 8],
+        }
+    }
 }
 
 /// IQ4_NL (non-linear) quantization block (32 values)
@@ -1500,6 +1567,17 @@ unsafe impl Zeroable for BlockIQ4XS {}
 impl BlockIQ4XS {
     pub const SIZE: usize = 2 + 2 + 64 + 10; // = 78
     pub const N: usize = 256;
+}
+
+impl Default for BlockIQ4XS {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            d_sub: 0,
+            qs: [0; 64],
+            scales: [0; 10],
+        }
+    }
 }
 
 /// IQ5_K quantization block (256 values per block)
@@ -1676,6 +1754,12 @@ impl BlockTQ1_0 {
     pub const N: usize = 32;
 }
 
+impl Default for BlockTQ1_0 {
+    fn default() -> Self {
+        Self { d: 0, qs: [0; 16] }
+    }
+}
+
 /// TQ2_0 quantization block
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -1690,6 +1774,12 @@ unsafe impl Zeroable for BlockTQ2_0 {}
 impl BlockTQ2_0 {
     pub const SIZE: usize = std::mem::size_of::<Self>();
     pub const N: usize = 32;
+}
+
+impl Default for BlockTQ2_0 {
+    fn default() -> Self {
+        Self { d: 0, qs: [0; 16] }
+    }
 }
 
 // ============================================================================
@@ -1738,6 +1828,16 @@ unsafe impl Zeroable for BlockNVFP4 {}
 impl BlockNVFP4 {
     pub const SIZE: usize = 2 + 2 + 32; // = 36
     pub const N: usize = 256;
+}
+
+impl Default for BlockNVFP4 {
+    fn default() -> Self {
+        Self {
+            d: 0,
+            e: 0,
+            qs: [0; 32],
+        }
+    }
 }
 
 // ============================================================================

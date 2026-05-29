@@ -293,7 +293,14 @@ Port Remaining ggml C++ Code to Rust
   - Scalar tensors: shape detection, nbytes per type (1–8 bytes), binary broadcasting, softmax, negation, scaling, data-driven across 8 types and 7 shape patterns
   - Large tensors: 1M/10M element 1D, 1000×1000 2D, 100³ 3D, 64×64×32×32 4D, byte overflow safety (4GB for 1M×1K F32), `nbytes_pad` alignment
   - Mixed: `is_empty()` semantics, `n_dims_count()`, zero-size contiguity, scalar detection
-- [ ] **Quantization accuracy** — verify quantized outputs match
+- [x] **Quantization accuracy** — verify quantized outputs match C++ ggml reference values (*`tests/test_quantize_accuracy.rs`, 70 tests*):
+  - All block types: Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q8_1, Q1_0, Q2_K–Q8_K (K-family), IQ1S, IQ2XXS, IQ2XS, IQ2S, IQ3XXS, IQ3S, IQ4NL, IQ4XS, IQ5K, IQ6S, MXFP4, NVFP4, TQ1_0, TQ2_0
+  - Per-type RMSE thresholds appropriate to bit-depth: Q8_x types <0.02, Q5_x <0.8, Q4_x <0.2, K-family <1.5
+  - Input patterns: linear ramp, gaussian-like, constant, zeros, alternating, sinusoidal
+  - Edge cases: all-zeros roundtrip (exact), constant values (FP16 scale tolerance), large values, sign preservation (Q1_0)
+  - FP16 scale precision: verify relative error <0.005 across common values
+  - Block structure: verified SIZE constants, N (elements per block), array field lengths
+  - Added `Default` impls for BlockIQ1S, BlockIQ2XXS, BlockIQ2XS, BlockIQ2S, BlockIQ3XXS, BlockIQ3S, BlockIQ4XS, BlockTQ1_0, BlockTQ2_0, BlockNVFP4
 
 #### 10.2 Performance Benchmarks
 - [x] **Repack performance** — comprehensive criterion benchmarks (20+ benchmarks) for repack overhead, matmul layouts, end-to-end dispatch (*in `repack/` tests*)
