@@ -931,7 +931,12 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
             unsafe {
-                cpu::normalization::execute_group_norm_back_f32(&mut *t_ptr, src, eps);
+                cpu::execute_normalization(
+                    &mut *t_ptr,
+                    NormalizationOp::GroupNormBack,
+                    src,
+                    eps,
+                );
             }
         }
 
@@ -944,7 +949,12 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
             unsafe {
-                cpu::normalization::execute_l2_norm_back_f32(&mut *t_ptr, src, eps);
+                cpu::execute_normalization(
+                    &mut *t_ptr,
+                    NormalizationOp::L2NormBack,
+                    src,
+                    eps,
+                );
             }
         }
 

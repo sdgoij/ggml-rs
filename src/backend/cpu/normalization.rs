@@ -65,7 +65,9 @@ fn execute_normalization_f32(
         NormalizationOp::L2NormBack => {
             execute_l2_norm_back_f32(dst, src, eps);
         }
-        _ => {}
+        NormalizationOp::RMSNormBack => {
+            execute_rms_norm_back_f32(dst, src, eps);
+        }
     }
 }
 
@@ -115,8 +117,228 @@ fn execute_normalization_f16(
         NormalizationOp::LayerNormBack => {
             execute_layer_norm_back_f16(dst, src, eps);
         }
+        NormalizationOp::RMSNormBack => {
+            execute_rms_norm_back_f16(dst, src, eps);
+        }
+        NormalizationOp::GroupNorm => {
+            let f32_data: Vec<f32> = src_data.iter().map(|&x| Fp16(x).to_f32()).collect();
+            execute_group_norm_f16(dst, src, &f32_data, eps);
+        }
+        NormalizationOp::GroupNormBack => {
+            execute_group_norm_back_f16(dst, src, eps);
+        }
+        NormalizationOp::L2Norm => {
+            let f32_data: Vec<f32> = src_data.iter().map(|&x| Fp16(x).to_f32()).collect();
+            execute_l2_norm_f16(dst, src, &f32_data, eps);
+        }
+        NormalizationOp::L2NormBack => {
+            execute_l2_norm_back_f16(dst, src, eps);
+        }
         _ => {
             let _ = (dst, op, src, eps);
+        }
+    }
+}
+
+/// Execute GroupNorm forward on F16 data
+fn execute_group_norm_f16(
+    dst: &mut crate::Tensor,
+    src: &crate::Tensor,
+    src_data: &[f32],
+    eps: f32,
+) {
+    let n_dims = src.n_dims();
+    if n_dims < 3 {
+        return;
+    }
+    let n_channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+    let n_groups = if src.op_params[0] > 0 {
+        src.op_params[0] as usize
+    } else {
+        n_channels as usize
+    };
+    let n_channels_per_group = n_channels.unsigned_abs() as usize / n_groups;
+
+    for g in 0..n_groups {
+        let start = g * n_channels_per_group;
+        let end = (start + n_channels_per_group).min(n_channels.unsigned_abs() as usize);
+        let total_elements = (end - start) as i64 * channel_size;
+
+        let mut sum = 0.0;
+        let mut sum_sq = 0.0;
+        for c in start..end {
+            let cs = (c as i64) * channel_size;
+            let channel_data = &src_data[cs as usize..(cs + channel_size) as usize];
+            for &x in channel_data {
+                sum += x;
+                sum_sq += x * x;
+            }
+        }
+        let mean = sum / (total_elements as f32);
+        let variance = sum_sq / (total_elements as f32) - mean * mean;
+        let inv_stdev = 1.0 / (variance + eps).sqrt();
+
+        for c in start..end {
+            let cs = (c as i64) * channel_size;
+            let channel_data = &src_data[cs as usize..(cs + channel_size) as usize];
+            let dst_data = unsafe {
+                std::slice::from_raw_parts_mut(dst.data as *mut u16, dst.nelements() as usize)
+            };
+            for i in 0..channel_size {
+                let val = (channel_data[i as usize] - mean) * inv_stdev;
+                dst_data[(cs + i) as usize] = Fp16::from_f32(val).0;
+            }
+        }
+    }
+}
+
+/// Execute L2Norm forward on F16 data
+fn execute_l2_norm_f16(dst: &mut crate::Tensor, src: &crate::Tensor, src_data: &[f32], eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+    let dst_data =
+        unsafe { std::slice::from_raw_parts_mut(dst.data as *mut u16, dst.nelements() as usize) };
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_data = &src_data[start as usize..(start + channel_size) as usize];
+        let norm = (channel_data.iter().map(|x| x * x).sum::<f32>() + eps).sqrt();
+        let scale = 1.0 / norm;
+        for i in 0..channel_size {
+            dst_data[(start + i) as usize] = Fp16::from_f32(channel_data[i as usize] * scale).0;
+        }
+    }
+}
+
+/// Execute RMSNorm backward on F16 data
+fn execute_rms_norm_back_f16(dst: &mut crate::Tensor, src: &crate::Tensor, _eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let src_data_u16 = unsafe { std::slice::from_raw_parts(src.data as *const u16, n_elements) };
+    let x_f32: Vec<f32> = src_data_u16.iter().map(|&x| Fp16(x).to_f32()).collect();
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+        let n = channel_size as f32;
+
+        let rms = (channel_x.iter().map(|x| x * x).sum::<f32>() / n).sqrt();
+        let inv_norm = 1.0 / rms;
+        let norm3 = rms * rms * rms;
+        let dot_x_dy: f32 = channel_x
+            .iter()
+            .zip(channel_dy.iter())
+            .map(|(&xi, &dyi)| xi * dyi)
+            .sum();
+
+        for i in 0..channel_size {
+            let dx_i = channel_dy[i as usize] * inv_norm - channel_x[i as usize] * dot_x_dy / norm3;
+            grad_data[(start + i) as usize] = Fp16::from_f32(dx_i).0;
+        }
+    }
+}
+
+/// Execute GroupNorm backward on F16 data
+fn execute_group_norm_back_f16(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 3 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let src_data_u16 = unsafe { std::slice::from_raw_parts(src.data as *const u16, n_elements) };
+    let x_f32: Vec<f32> = src_data_u16.iter().map(|&x| Fp16(x).to_f32()).collect();
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+
+    let n_channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+    let n_groups = if src.op_params[0] > 0 {
+        src.op_params[0] as usize
+    } else {
+        n_channels as usize
+    };
+
+    let grad_f32 = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+
+    normalize_group_back(
+        &x_f32,
+        dy_data,
+        grad_f32,
+        eps,
+        n_groups,
+        n_channels as usize,
+        channel_size as usize,
+    );
+    for i in 0..n_elements {
+        grad_data[i] = Fp16::from_f32(grad_f32[i]).0;
+    }
+}
+
+/// Execute L2Norm backward on F16 data
+fn execute_l2_norm_back_f16(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let src_data_u16 = unsafe { std::slice::from_raw_parts(src.data as *const u16, n_elements) };
+    let x_f32: Vec<f32> = src_data_u16.iter().map(|&x| Fp16(x).to_f32()).collect();
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+
+        let norm = (channel_x.iter().map(|x_val| x_val * x_val).sum::<f32>() + eps).sqrt();
+        let norm3 = norm * norm * norm;
+        let dot_x_dy: f32 = channel_x
+            .iter()
+            .zip(channel_dy.iter())
+            .map(|(&xi, &dyi)| xi * dyi)
+            .sum();
+        let inv_norm = 1.0 / norm;
+
+        for i in 0..channel_size {
+            let i_usize = i as usize;
+            let dx_i = channel_dy[i_usize] * inv_norm - channel_x[i_usize] * dot_x_dy / norm3;
+            grad_data[(start + i) as usize] = Fp16::from_f32(dx_i).0;
         }
     }
 }
@@ -169,8 +391,244 @@ fn execute_normalization_bf16(
         NormalizationOp::LayerNormBack => {
             execute_layer_norm_back_bf16(dst, src, eps);
         }
+        NormalizationOp::RMSNormBack => {
+            execute_rms_norm_back_bf16(dst, src, eps);
+        }
+        NormalizationOp::GroupNorm => {
+            let f32_data: Vec<f32> = src_data
+                .iter()
+                .map(|&x| crate::Bf16 { bits: x }.to_f32())
+                .collect();
+            execute_group_norm_bf16(dst, src, &f32_data, eps);
+        }
+        NormalizationOp::GroupNormBack => {
+            execute_group_norm_back_bf16(dst, src, eps);
+        }
+        NormalizationOp::L2Norm => {
+            let f32_data: Vec<f32> = src_data
+                .iter()
+                .map(|&x| crate::Bf16 { bits: x }.to_f32())
+                .collect();
+            execute_l2_norm_bf16(dst, src, &f32_data, eps);
+        }
+        NormalizationOp::L2NormBack => {
+            execute_l2_norm_back_bf16(dst, src, eps);
+        }
         _ => {
             let _ = (dst, op, src, eps);
+        }
+    }
+}
+
+/// Execute GroupNorm forward on BF16 data
+fn execute_group_norm_bf16(
+    dst: &mut crate::Tensor,
+    src: &crate::Tensor,
+    src_data: &[f32],
+    eps: f32,
+) {
+    let n_dims = src.n_dims();
+    if n_dims < 3 {
+        return;
+    }
+    let n_channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+    let n_groups = if src.op_params[0] > 0 {
+        src.op_params[0] as usize
+    } else {
+        n_channels as usize
+    };
+    let n_channels_per_group = n_channels.unsigned_abs() as usize / n_groups;
+
+    for g in 0..n_groups {
+        let start = g * n_channels_per_group;
+        let end = (start + n_channels_per_group).min(n_channels.unsigned_abs() as usize);
+        let total_elements = (end - start) as i64 * channel_size;
+
+        let mut sum = 0.0;
+        let mut sum_sq = 0.0;
+        for c in start..end {
+            let cs = (c as i64) * channel_size;
+            let channel_data = &src_data[cs as usize..(cs + channel_size) as usize];
+            for &x in channel_data {
+                sum += x;
+                sum_sq += x * x;
+            }
+        }
+        let mean = sum / (total_elements as f32);
+        let variance = sum_sq / (total_elements as f32) - mean * mean;
+        let inv_stdev = 1.0 / (variance + eps).sqrt();
+
+        for c in start..end {
+            let cs = (c as i64) * channel_size;
+            let channel_data = &src_data[cs as usize..(cs + channel_size) as usize];
+            let dst_data = unsafe {
+                std::slice::from_raw_parts_mut(dst.data as *mut u16, dst.nelements() as usize)
+            };
+            for i in 0..channel_size {
+                let val = (channel_data[i as usize] - mean) * inv_stdev;
+                dst_data[(cs + i) as usize] = crate::Bf16::from_f32(val).bits;
+            }
+        }
+    }
+}
+
+/// Execute L2Norm forward on BF16 data
+fn execute_l2_norm_bf16(dst: &mut crate::Tensor, src: &crate::Tensor, src_data: &[f32], eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+    let dst_data =
+        unsafe { std::slice::from_raw_parts_mut(dst.data as *mut u16, dst.nelements() as usize) };
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_data = &src_data[start as usize..(start + channel_size) as usize];
+        let norm = (channel_data.iter().map(|x| x * x).sum::<f32>() + eps).sqrt();
+        let scale = 1.0 / norm;
+        for i in 0..channel_size {
+            dst_data[(start + i) as usize] =
+                crate::Bf16::from_f32(channel_data[i as usize] * scale).bits;
+        }
+    }
+}
+
+/// Execute RMSNorm backward on BF16 data
+fn execute_rms_norm_back_bf16(dst: &mut crate::Tensor, src: &crate::Tensor, _eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let src_data_u16 = unsafe { std::slice::from_raw_parts(src.data as *const u16, n_elements) };
+    let x_f32: Vec<f32> = src_data_u16
+        .iter()
+        .map(|&x| crate::Bf16 { bits: x }.to_f32())
+        .collect();
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+        let n = channel_size as f32;
+
+        let rms = (channel_x.iter().map(|x| x * x).sum::<f32>() / n).sqrt();
+        let inv_norm = 1.0 / rms;
+        let norm3 = rms * rms * rms;
+        let dot_x_dy: f32 = channel_x
+            .iter()
+            .zip(channel_dy.iter())
+            .map(|(&xi, &dyi)| xi * dyi)
+            .sum();
+
+        for i in 0..channel_size {
+            let dx_i = channel_dy[i as usize] * inv_norm - channel_x[i as usize] * dot_x_dy / norm3;
+            grad_data[(start + i) as usize] = crate::Bf16::from_f32(dx_i).bits;
+        }
+    }
+}
+
+/// Execute GroupNorm backward on BF16 data
+fn execute_group_norm_back_bf16(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 3 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let src_data_u16 = unsafe { std::slice::from_raw_parts(src.data as *const u16, n_elements) };
+    let x_f32: Vec<f32> = src_data_u16
+        .iter()
+        .map(|&x| crate::Bf16 { bits: x }.to_f32())
+        .collect();
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+
+    let n_channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+    let n_groups = if src.op_params[0] > 0 {
+        src.op_params[0] as usize
+    } else {
+        n_channels as usize
+    };
+
+    let grad_f32 = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+
+    normalize_group_back(
+        &x_f32,
+        dy_data,
+        grad_f32,
+        eps,
+        n_groups,
+        n_channels as usize,
+        channel_size as usize,
+    );
+    for i in 0..n_elements {
+        grad_data[i] = crate::Bf16::from_f32(grad_f32[i]).bits;
+    }
+}
+
+/// Execute L2Norm backward on BF16 data
+fn execute_l2_norm_back_bf16(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let src_data_u16 = unsafe { std::slice::from_raw_parts(src.data as *const u16, n_elements) };
+    let x_f32: Vec<f32> = src_data_u16
+        .iter()
+        .map(|&x| crate::Bf16 { bits: x }.to_f32())
+        .collect();
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+
+        let norm = (channel_x.iter().map(|x_val| x_val * x_val).sum::<f32>() + eps).sqrt();
+        let norm3 = norm * norm * norm;
+        let dot_x_dy: f32 = channel_x
+            .iter()
+            .zip(channel_dy.iter())
+            .map(|(&xi, &dyi)| xi * dyi)
+            .sum();
+        let inv_norm = 1.0 / norm;
+
+        for i in 0..channel_size {
+            let i_usize = i as usize;
+            let dx_i = channel_dy[i_usize] * inv_norm - channel_x[i_usize] * dot_x_dy / norm3;
+            grad_data[(start + i) as usize] = crate::Bf16::from_f32(dx_i).bits;
         }
     }
 }
@@ -422,24 +880,6 @@ fn execute_layer_norm_back_bf16(dst: &mut crate::Tensor, src: &crate::Tensor, ep
             grad_data[(start + i) as usize] = crate::Bf16::from_f32(dx_i).bits;
         }
     }
-}
-
-/// Generic LayerNorm backward for quantized types (dequantize, compute, quantize)
-fn execute_layer_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
-    let _ = (dst, src, eps);
-    // TODO: Implement proper dequantize -> compute -> quantize for quantized types
-}
-
-/// Generic GroupNorm backward for quantized types
-fn execute_group_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
-    let _ = (dst, src, eps);
-    // TODO: Implement proper dequantize -> compute -> quantize for quantized types
-}
-
-/// Generic L2Norm backward for quantized types
-fn execute_l2_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
-    let _ = (dst, src, eps);
-    // TODO: Implement proper dequantize -> compute -> quantize for quantized types
 }
 
 /// Layer normalization (mean-centered)
@@ -934,6 +1374,277 @@ pub fn execute_l2_norm_back_f32(dst: &mut crate::Tensor, src: &crate::Tensor, ep
             let i_usize = i as usize;
             let dx_i = channel_dy[i_usize] * inv_norm - channel_x[i_usize] * dot_x_dy / norm3;
             channel_grad[i_usize] = dx_i;
+        }
+    }
+}
+
+/// Execute RMSNorm backward pass in F32
+fn execute_rms_norm_back_f32(dst: &mut crate::Tensor, src: &crate::Tensor, _eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let x_data = unsafe { std::slice::from_raw_parts(src.data as *const f32, n_elements) };
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_x = &x_data[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+        let n = channel_size as f32;
+
+        let rms = (channel_x.iter().map(|x| x * x).sum::<f32>() / n).sqrt();
+        let inv_norm = 1.0 / rms;
+        let norm3 = rms * rms * rms;
+        let dot_x_dy: f32 = channel_x
+            .iter()
+            .zip(channel_dy.iter())
+            .map(|(&xi, &dyi)| xi * dyi)
+            .sum();
+
+        for i in 0..channel_size {
+            let dx_i = channel_dy[i as usize] * inv_norm - channel_x[i as usize] * dot_x_dy / norm3;
+            grad_data[(start + i) as usize] = dx_i;
+        }
+    }
+}
+
+/// Helper: dequantize a tensor to f32, handling all supported types
+fn dequantize_tensor_to_f32(tensor: &crate::Tensor) -> Vec<f32> {
+    use crate::types::Type;
+
+    let nelements = tensor.nelements() as usize;
+    let mut data = vec![0.0_f32; nelements];
+
+    match tensor.type_ {
+        Type::F32 => {
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const f32, nelements) };
+            data.copy_from_slice(src_data);
+        }
+        Type::F16 => {
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const u16, nelements) };
+            for (i, &v) in src_data.iter().enumerate() {
+                data[i] = crate::Fp16(v).to_f32();
+            }
+        }
+        Type::BF16 => {
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const u16, nelements) };
+            for (i, &v) in src_data.iter().enumerate() {
+                data[i] = crate::Bf16 { bits: v }.to_f32();
+            }
+        }
+        Type::Q4_0 => {
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const u8, tensor.nbytes()) };
+            let block_size = 64usize;
+            let block_bytes = 16usize;
+            let n_blocks = nelements.div_ceil(block_size);
+            for blk in 0..n_blocks {
+                let blk_start = blk * block_bytes;
+                if blk_start + block_bytes > src_data.len() {
+                    break;
+                }
+                let scale_bits =
+                    src_data[blk_start] as u16 | ((src_data[blk_start + 1] as u16) << 8);
+                let scale = crate::Fp16(scale_bits).to_f32();
+                let delta_bits =
+                    src_data[blk_start + 2] as u16 | ((src_data[blk_start + 3] as u16) << 8);
+                let delta = crate::Fp16(delta_bits).to_f32();
+                let q_data = &src_data[blk_start + 4..blk_start + 12];
+                for (q, &q_val) in q_data.iter().enumerate() {
+                    let val_lo = q_val & 0x0F;
+                    let val_hi = q_val >> 4;
+                    let idx = blk * block_size + q * 8;
+                    for b in 0..8 {
+                        let bit = ((if b < 4 { val_lo } else { val_hi }) >> (b % 4)) & 1;
+                        let elem_idx = idx + b;
+                        if elem_idx < nelements {
+                            data[elem_idx] = scale * (bit as f32 * 2.0 - 1.0) + delta;
+                        }
+                    }
+                }
+            }
+        }
+        Type::Q8_0 => {
+            let src_data =
+                unsafe { std::slice::from_raw_parts(tensor.data as *const u8, tensor.nbytes()) };
+            let block_size = 256usize;
+            let block_bytes = 258usize;
+            let n_blocks = nelements.div_ceil(block_size);
+            for blk in 0..n_blocks {
+                let blk_start = blk * block_bytes;
+                if blk_start + block_bytes > src_data.len() {
+                    break;
+                }
+                let scale_bits =
+                    src_data[blk_start] as u16 | ((src_data[blk_start + 1] as u16) << 8);
+                let scale = crate::Fp16(scale_bits).to_f32();
+                for q in 0..128 {
+                    let idx = blk * block_size + q * 2;
+                    for b in 0..2 {
+                        let elem_idx = idx + b;
+                        if elem_idx < nelements {
+                            let val = (src_data[blk_start + 2 + q * 2 + b] as i16 as i32) << 3;
+                            data[elem_idx] = scale * val as f32;
+                        }
+                    }
+                }
+            }
+        }
+        _ => {
+            // Unknown quantized type: zero-fill (gradients will be 0)
+        }
+    }
+
+    data
+}
+
+/// Generic LayerNorm backward for quantized types (dequantize → compute → write f32 grad)
+fn execute_layer_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let x_f32 = dequantize_tensor_to_f32(src);
+
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+        let n_f32 = channel_size as f32;
+
+        let mean: f32 = channel_x.iter().sum::<f32>() / n_f32;
+        let variance: f32 = channel_x
+            .iter()
+            .map(|x| (x - mean) * (x - mean))
+            .sum::<f32>()
+            / n_f32;
+
+        let std = (variance + eps).sqrt();
+        let inv_std = 1.0 / std;
+
+        let x_hat: Vec<f32> = channel_x.iter().map(|&x| (x - mean) * inv_std).collect();
+
+        let sum_dy: f32 = channel_dy.iter().sum();
+        let sum_dy_xhat: f32 = channel_dy
+            .iter()
+            .zip(x_hat.iter())
+            .map(|(&dy, &xh)| dy * xh)
+            .sum();
+
+        let scale = 1.0 / (n_f32 * std);
+
+        for i in 0..channel_size {
+            let dx_i =
+                (channel_dy[i as usize] * n_f32 - sum_dy - x_hat[i as usize] * sum_dy_xhat) * scale;
+            grad_data[(start + i) as usize] = dx_i;
+        }
+    }
+}
+
+/// Generic GroupNorm backward for quantized types
+fn execute_group_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 3 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let x_f32 = dequantize_tensor_to_f32(src);
+
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+
+    let n_channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+    let n_groups = if src.op_params[0] > 0 {
+        src.op_params[0] as usize
+    } else {
+        n_channels as usize
+    };
+
+    normalize_group_back(
+        &x_f32,
+        dy_data,
+        grad_data,
+        eps,
+        n_groups,
+        n_channels as usize,
+        channel_size as usize,
+    );
+}
+
+/// Generic L2Norm backward for quantized types
+fn execute_l2_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, eps: f32) {
+    let n_dims = src.n_dims();
+    if n_dims < 2 {
+        return;
+    }
+
+    let n_elements = src.nelements() as usize;
+    let x_f32 = dequantize_tensor_to_f32(src);
+
+    let dy_data = unsafe {
+        std::slice::from_raw_parts(
+            dst.grad as *const f32,
+            n_elements.min(dst.nelements() as usize),
+        )
+    };
+    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+
+    let channels = src.ne[n_dims - 2];
+    let channel_size = src.ne[n_dims - 1];
+
+    for c in 0..channels {
+        let start = c * channel_size;
+        let channel_x = &x_f32[start as usize..(start + channel_size) as usize];
+        let channel_dy = &dy_data[start as usize..(start + channel_size) as usize];
+
+        let norm = (channel_x.iter().map(|x_val| x_val * x_val).sum::<f32>() + eps).sqrt();
+        let norm3 = norm * norm * norm;
+        let dot_x_dy: f32 = channel_x
+            .iter()
+            .zip(channel_dy.iter())
+            .map(|(&xi, &dyi)| xi * dyi)
+            .sum();
+        let inv_norm = 1.0 / norm;
+
+        for i in 0..channel_size {
+            let i_usize = i as usize;
+            let dx_i = channel_dy[i_usize] * inv_norm - channel_x[i_usize] * dot_x_dy / norm3;
+            grad_data[(start + i) as usize] = dx_i;
         }
     }
 }

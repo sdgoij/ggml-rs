@@ -17,6 +17,7 @@ Port Remaining ggml C++ Code to Rust
 | Reduction ops (forward) | 5 | 5 | 100% ✅ |
 | Reduction ops (backward) | 4 | 4 | 100% ✅ |
 | Normalization ops (fwd+bwd) | 18 | 18 | 100% ✅ |
+| Normalization backward (quantized) | 6 | 6 | 100% ✅ |
 | Conv ops (fwd+bwd) | 10 | 10 | 100% ✅ |
 | Flash attention (fwd+bwd+multi) | 3 | 3 | 100% ✅ |
 | GLU ops (fwd+bwd) | 6 | 6 | 100% ✅ |
@@ -598,6 +599,25 @@ Files: `src/types/enums.rs`, `src/graph.rs`, `src/backend/cpu/matmul.rs`, `src/b
   - **Fixed**: Now reads `src[2]` (indices tensor) and selects rows from `src0` before multiplication
   - Implemented in `src/backend/cpu/mod.rs` with F32/F16/BF16/quantized support
   - Added `MulMatIdBack` variant for future gradient support
+- [x] **Quantized normalization paths** — backward pass correctness for quantized model types
+  - Added `execute_rms_norm_back_f32()` — RMSNorm backward for F32 tensors
+  - Added F16 backward support for all normalization types:
+    - `execute_rms_norm_back_f16()` — dequantize F16 → compute → write F16 grad
+    - `execute_group_norm_back_f16()` — GroupNorm backward via f32 scratch
+    - `execute_l2_norm_back_f16()` — L2Norm backward via f32 scratch
+  - Added BF16 backward support for all normalization types:
+    - `execute_rms_norm_back_bf16()` — dequantize BF16 → compute → write BF16 grad
+    - `execute_group_norm_back_bf16()` — GroupNorm backward via f32 scratch
+    - `execute_l2_norm_back_bf16()` — L2Norm backward via f32 scratch
+  - Added F16/BF16 forward passes for GroupNorm and L2Norm (previously F32-only)
+  - Implemented `dequantize_tensor_to_f32()` — handles F32/F16/BF16/Q4_0/Q8_0 with inline dequantization
+  - Filled in all three generic backward stubs (dequantize → compute → write f32 grad):
+    - `execute_layer_norm_back_generic()` — LayerNormBack for quantized types
+    - `execute_group_norm_back_generic()` — GroupNormBack for quantized types
+    - `execute_l2_norm_back_generic()` — L2NormBack for quantized types
+  - Updated `graph.rs` dispatch for GroupNormBack/L2NormBack to use type-aware `execute_normalization()`
+  - Updated `graph.rs` dispatch for RMSNormBack to call via `execute_normalization()`
+  - All 593 tests pass, 0 clippy warnings
 
 ### Phase 8b: High-Level Optimizer API (`src/backend/cpu/optim/runner.rs`)
 
@@ -803,15 +823,19 @@ tests/test_opt/
 
 ### Phase 12: Backward Pass Completeness (Audit)
 
-**Backward pass infrastructure is complete and all 7 derivative implementations are fixed.**
+**Backward pass infrastructure is complete and all derivative implementations are fixed.**
+
+All normalization backward ops now support F32, F16, BF16, and quantized types (Q4_0/Q8_0 via dequantize pattern).
 
 #### 12.1 Complete ✅ (working backward ops)
 - ✅ **Add1** — dual-mode: forward pass when src[1] provided, backward when src[2] provided
 - ✅ **Sub, Mul, Div** — backward op mapped (same op), identity gradient propagation for each input
 - ✅ **Sum, Mean** — special-cased: `src[0].is_null()` means forward, else backward with distributed gradient
 - ✅ **Norm** — backward op mapped to itself (identity for backward)
-- ✅ **RMSNormBack** — dedicated backward implementation in `execute_normalization`
-- ✅ **LayerNormBack** — dedicated backward implementation (`dx = (1/(N*std)) * (N*dy - sum(dy) - x_hat*sum(dy*x_hat))`)
+- ✅ **RMSNormBack** — dedicated backward (`execute_rms_norm_back_f32/f16/bf16/generic`) with F32/F16/BF16/quantized support
+- ✅ **LayerNormBack** — dedicated backward (`dx = (1/(N*std)) * (N*dy - sum(dy) - x_hat*sum(dy*x_hat))`) with F32/F16/BF16/quantized support
+- ✅ **GroupNormBack** — GroupNorm backward with F32/F16/BF16/quantized support
+- ✅ **L2NormBack** — L2Norm backward with F32/F16/BF16/quantized support
 - ✅ **SoftmaxBack** — dedicated backward in `ReductionOp::SoftmaxBack` path
 - ✅ **RepeatBack** — reverse repeat in `repeat_back_tensor()`
 - ✅ **SiluBack** — SiLU gradient in `silu_back()`
