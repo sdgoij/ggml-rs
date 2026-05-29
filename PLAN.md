@@ -304,10 +304,10 @@ Port Remaining ggml C++ Code to Rust
 
 #### 10.2 Performance Benchmarks
 - [x] **Repack performance** — comprehensive criterion benchmarks (20+ benchmarks) for repack overhead, matmul layouts, end-to-end dispatch (*in `repack/` tests*)
-- [ ] **Matmul benchmarks** — compare against BLAS and C++ ggml
-- [ ] **Operation benchmarks** — per-operation throughput
-- [ ] **Memory benchmarks** — allocation patterns and cache behavior
-- [ ] **SIMD benchmarks** — measure SIMD speedup per operation
+- [x] **Matmul benchmarks** — `benches/matmul.rs` — f32 matmul scaling, transpose, A*B^T, batched, small matrix edge cases, K-dimension sweep
+- [x] **Operation benchmarks** — `benches/ops_throughput.rs` — unary activations (15 ops), binary ops (6 ops), reductions (3 ops), normalization (3 ops), dimension scaling
+- [x] **Memory benchmarks** — `benches/memory.rs` — tensor creation overhead, data copy throughput, buffer allocation patterns, cache boundary effects, tensor view overhead
+- [x] **SIMD benchmarks** — `benches/simd.rs` — scalar vs. SIMD vec_dot_f32/vec_add_f32/vec_scale_f32/vec_sum_f32, quantized vec_dot (10 formats), length scaling
 
 #### 10.3 More Validation (optional)
 - [ ] **Test suite parity** — run ggml's C++ tests against Rust implementation
