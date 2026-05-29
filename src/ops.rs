@@ -1014,7 +1014,7 @@ pub fn pool_2d(
     result
 }
 
-/// 1D pooling
+/// 1D pooling (max or average)
 ///
 /// Applies pooling over the first dimension of the input tensor.
 ///
@@ -1023,7 +1023,8 @@ pub fn pool_2d(
 /// * `ksize` - Kernel size for pooling
 /// * `stride` - Stride for pooling
 /// * `padding` - Padding to apply
-pub fn pool_1d(a: &Tensor, ksize: i32, stride: i32, padding: i32) -> Tensor {
+/// * `pool_type` - Pooling type: 0 = max pooling, 1 = average pooling
+pub fn pool_1d(a: &Tensor, ksize: i32, stride: i32, padding: i32, pool_type: i32) -> Tensor {
     let ne = [
         (a.ne[0] - ksize as i64 + 2 * padding as i64) / stride as i64 + 1,
         a.ne[1],
@@ -1032,10 +1033,11 @@ pub fn pool_1d(a: &Tensor, ksize: i32, stride: i32, padding: i32) -> Tensor {
     ];
     let mut result = Tensor::new(Type::F32, &ne);
     result.op = Op::Pool1D;
-    // Store kernel size, stride, and padding in op_params
-    result.op_params[0] = ksize;
-    result.op_params[1] = stride;
-    result.op_params[2] = padding;
+    // Store pool_type, kernel size, stride, and padding in op_params
+    result.op_params[0] = pool_type;
+    result.op_params[1] = ksize;
+    result.op_params[2] = stride;
+    result.op_params[3] = padding;
     result
 }
 

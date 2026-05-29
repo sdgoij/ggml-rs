@@ -703,9 +703,9 @@ pub fn pool_1d(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) 
     let is_avg = pool_type == PoolOp::Avg as i32;
 
     // Get kernel size, stride, and padding from op_params
-    let ksize = tensor.op_params[0] as i64;
-    let stride = tensor.op_params[1] as i64;
-    let padding = tensor.op_params[2] as i64;
+    let ksize = tensor.op_params[1] as i64;
+    let stride = tensor.op_params[2] as i64;
+    let padding = tensor.op_params[3] as i64;
 
     let n_elements = tensor.nelements() as usize;
     let data = unsafe { std::slice::from_raw_parts_mut(tensor.data as *mut f32, n_elements) };
@@ -1631,37 +1631,110 @@ pub fn top_k_back(tensor: &mut crate::Tensor, src: &crate::Tensor) {
     }
 }
 
-/// Pool1D backward: route gradients to pooling positions
+/// Pool1D backward: compute gradients w.r.t. the input tensor
 ///
-/// For pooling, gradient flows to the positions that had the max/avg value.
-pub fn pool_1d_back(tensor: &mut crate::Tensor, src: &crate::Tensor) {
+/// For max pooling: gradient flows only to the argmax position in each window.
+/// For average pooling: gradient is divided equally among all positions in each window.
+pub fn pool_1d_back(tensor: &mut crate::Tensor, src: &crate::Tensor, pool_type: i32) {
+    use crate::types::PoolOp;
+
     let n = tensor.nelements() as usize;
     if n == 0 {
         return;
     }
 
-    let grad_data = unsafe { std::slice::from_raw_parts(tensor.data as *const f32, n) };
-    let _src_data =
-        unsafe { std::slice::from_raw_parts(src.data as *const f32, src.nelements() as usize) };
-    let dst_data = unsafe {
-        std::slice::from_raw_parts_mut(tensor.data as *mut f32, tensor.nelements() as usize)
-    };
+    let is_max = pool_type == PoolOp::Max as i32;
+    let is_avg = pool_type == PoolOp::Avg as i32;
 
-    // Initialize to zero
-    for elem in dst_data.iter_mut() {
+    let ksize = tensor.op_params[1] as usize;
+    let stride = tensor.op_params[2] as usize;
+    let padding = tensor.op_params[3] as usize;
+
+    // Upstream gradient: read from tensor.data (the forward output)
+    let grad_data = unsafe { std::slice::from_raw_parts(tensor.data as *const f32, n) };
+
+    // Input tensor data: write gradient accumulation here
+    let src_data =
+        unsafe { std::slice::from_raw_parts_mut(src.data as *mut f32, src.nelements() as usize) };
+
+    let batch_size = src.ne[2] as usize * src.ne[3] as usize;
+    let channels = src.ne[1] as usize;
+    let input_len = src.ne[0] as usize;
+
+    // For max pooling, compute argmax indices first (before zeroing src_data)
+    // Store them in a temporary buffer indexed by (batch, channel, out_pos)
+    let output_len = tensor.ne[0] as usize;
+    let num_outputs = batch_size * channels * output_len;
+    let mut argmax_indices: Vec<usize> = vec![0; num_outputs];
+
+    if is_max {
+        for batch in 0..batch_size {
+            for ch in 0..channels {
+                let batch_ch = batch * channels + ch;
+                let input_offset = batch_ch * input_len;
+
+                for out_pos in 0..output_len {
+                    let out_pos_i = out_pos as i64;
+
+                    // Recompute pool window [start, end)
+                    let start = ((out_pos_i * stride as i64 - padding as i64).max(0)) as usize;
+                    let mut end = (((out_pos_i + 1) * stride as i64).min((ksize + start) as i64))
+                        .max((start as i64) + 1) as usize;
+                    end = end.min(input_len);
+
+                    // Find argmax in the window
+                    let mut max_val = f32::NEG_INFINITY;
+                    let mut argmax_idx = start;
+                    for i in start..end {
+                        let val = unsafe { *src_data.as_ptr().add(input_offset + i) };
+                        if val > max_val {
+                            max_val = val;
+                            argmax_idx = i;
+                        }
+                    }
+                    argmax_indices[batch * channels * output_len + ch * output_len + out_pos] =
+                        argmax_idx;
+                }
+            }
+        }
+    }
+
+    // Zero out the destination gradient buffer
+    for elem in src_data.iter_mut() {
         *elem = 0.0;
     }
 
-    // For pooling backward, we need to know which positions had the max.
-    // Since we don't store argmax, we approximate by matching values.
-    // This is a simplified implementation that accumulates gradients.
-    let src_ne = src.nelements() as usize;
-    for (i, &g) in grad_data.iter().enumerate() {
-        // Each output position i aggregates from src positions
-        // For max pooling, gradient flows to the argmax position
-        // For avg pooling, gradient is divided by pool size
-        // Simplified: distribute to all source positions
-        dst_data[i % src_ne] += g;
+    // Now accumulate gradients
+    for batch in 0..batch_size {
+        for ch in 0..channels {
+            let batch_ch = batch * channels + ch;
+            let input_offset = batch_ch * input_len;
+            let base_idx = batch * channels * output_len + ch * output_len;
+
+            for out_pos in 0..output_len {
+                let grad = grad_data[out_pos];
+
+                if is_max {
+                    // Route gradient to argmax position
+                    let argmax_idx = argmax_indices[base_idx + out_pos];
+                    src_data[input_offset + argmax_idx] += grad;
+                } else if is_avg {
+                    // Recompute pool window for avg
+                    let out_pos_i = out_pos as i64;
+                    let start = ((out_pos_i * stride as i64 - padding as i64).max(0)) as usize;
+                    let mut end = (((out_pos_i + 1) * stride as i64).min((ksize + start) as i64))
+                        .max((start as i64) + 1) as usize;
+                    end = end.min(input_len);
+                    let pool_size = end - start;
+
+                    // Distribute gradient equally across pool window
+                    let scale = grad / pool_size as f32;
+                    for i in start..end {
+                        src_data[input_offset + i] += scale;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1972,16 +2045,93 @@ mod tests {
     fn test_pool_1d_max() {
         let (src_tensor, _) = create_f32_tensor_4d(4, 1, 1, 1, Some(&[1.0, 3.0, 2.0, 4.0]));
         let mut dst_tensor = create_f32_tensor_4d(2, 1, 1, 1, None).0;
-        // kernel_size=2, stride=2, padding=0
-        dst_tensor.op_params[0] = 2;
+        // pool_type=0 (max), kernel_size=2, stride=2, padding=0
+        dst_tensor.op_params[0] = 0;
         dst_tensor.op_params[1] = 2;
-        dst_tensor.op_params[2] = 0;
+        dst_tensor.op_params[2] = 2;
+        dst_tensor.op_params[3] = 0;
 
         pool_1d(&mut dst_tensor, &src_tensor, 0); // 0 = Max
 
         let result = unsafe { std::slice::from_raw_parts(dst_tensor.data as *const f32, 2) };
         assert!((result[0] - 3.0_f32).abs() < f32::EPSILON); // max(1, 3) = 3
         assert!((result[1] - 4.0_f32).abs() < f32::EPSILON); // max(2, 4) = 4
+    }
+
+    #[test]
+    fn test_pool_1d_back_max() {
+        // Input: [1.0, 3.0, 2.0, 4.0]
+        let (src_tensor, src_ptr) = create_f32_tensor_4d(4, 1, 1, 1, Some(&[1.0, 3.0, 2.0, 4.0]));
+
+        // Forward output: [3.0, 4.0] (max of [1,3], max of [2,4])
+        let (mut dst_tensor, dst_ptr) = create_f32_tensor_4d(2, 1, 1, 1, None);
+        // pool_type=0 (max), kernel_size=2, stride=2, padding=0
+        dst_tensor.op_params[0] = 0;
+        dst_tensor.op_params[1] = 2;
+        dst_tensor.op_params[2] = 2;
+        dst_tensor.op_params[3] = 0;
+
+        // Run forward pool first
+        pool_1d(&mut dst_tensor, &src_tensor, 0);
+
+        // Set upstream gradient: [1.0, 1.0]
+        let grad_data = unsafe { std::slice::from_raw_parts_mut(dst_ptr as *mut f32, 2) };
+        grad_data[0] = 1.0;
+        grad_data[1] = 1.0;
+
+        // Run backward
+        pool_1d_back(&mut dst_tensor, &src_tensor, 0); // 0 = max
+
+        // Check result
+        let result = unsafe { std::slice::from_raw_parts(src_ptr as *const f32, 4) };
+
+        assert!((result[0] - 0.0).abs() < f32::EPSILON);
+        assert!((result[1] - 1.0).abs() < f32::EPSILON);
+        assert!((result[2] - 0.0).abs() < f32::EPSILON);
+        assert!((result[3] - 1.0).abs() < f32::EPSILON);
+
+        unsafe {
+            dealloc(src_ptr as *mut u8, Layout::from_size_align(16, 4).unwrap());
+            dealloc(dst_ptr as *mut u8, Layout::from_size_align(8, 4).unwrap());
+        }
+    }
+
+    #[test]
+    fn test_pool_1d_back_avg() {
+        // Input: [1.0, 3.0, 2.0, 4.0]
+        let (src_tensor, src_ptr) = create_f32_tensor_4d(4, 1, 1, 1, Some(&[1.0, 3.0, 2.0, 4.0]));
+
+        // Forward output: [2.0, 3.0] (avg of [1,3], avg of [2,4])
+        let (mut dst_tensor, dst_ptr) = create_f32_tensor_4d(2, 1, 1, 1, None);
+        // pool_type=1 (avg), kernel_size=2, stride=2, padding=0
+        dst_tensor.op_params[0] = 1;
+        dst_tensor.op_params[1] = 2;
+        dst_tensor.op_params[2] = 2;
+        dst_tensor.op_params[3] = 0;
+
+        // Run forward pool first
+        pool_1d(&mut dst_tensor, &src_tensor, 1);
+
+        // Set upstream gradient: [1.0, 1.0]
+        let grad_data = unsafe { std::slice::from_raw_parts_mut(dst_ptr as *mut f32, 2) };
+        grad_data[0] = 1.0;
+        grad_data[1] = 1.0;
+
+        // Run backward
+        pool_1d_back(&mut dst_tensor, &src_tensor, 1); // 1 = avg
+
+        // Average pooling backward: gradient divided equally across pool window
+        // Each output position had 2 elements in its window, so gradient 1.0/2 = 0.5
+        let result = unsafe { std::slice::from_raw_parts(src_ptr as *const f32, 4) };
+        assert!((result[0] - 0.5).abs() < f32::EPSILON);
+        assert!((result[1] - 0.5).abs() < f32::EPSILON);
+        assert!((result[2] - 0.5).abs() < f32::EPSILON);
+        assert!((result[3] - 0.5).abs() < f32::EPSILON);
+
+        unsafe {
+            dealloc(src_ptr as *mut u8, Layout::from_size_align(16, 4).unwrap());
+            dealloc(dst_ptr as *mut u8, Layout::from_size_align(8, 4).unwrap());
+        }
     }
 
     #[test]

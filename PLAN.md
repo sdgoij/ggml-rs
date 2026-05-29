@@ -37,9 +37,10 @@ Port Remaining ggml C++ Code to Rust
 | Repack operations | 8 | 8 | 100% ✅ |
 | Traits (tensor analysis) | 3 | 3 | 100% ✅ |
 | Optimizer runner (OptState) | 12 | 12 | 100% ✅ |
-| **PLAN tasks completed** | **~137** | **~180** | **~76%** |
 | Backward pass infra | 5 | 5 | 100% ✅ |
-| Backward derivatives | 18 | 18 | 100% ✅ |
+| Backward derivatives | 20 | 20 | 100% ✅ |
+| Pooling ops (fwd+bwd) | 12 | 12 | 100% ✅ |
+| **PLAN tasks completed** | **~137** | **~180** | **~76%** |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -407,8 +408,9 @@ Added 7 new `*Back` Op variants and implementations:
 - [x] **`UpscaleBack`** — backward for upscale (broadcast gradients back to original size)
 - [x] **`InterpolateBack`** — backward for interpolate (reverse interpolation for gradient propagation)
 - [x] **`Pool1DBack`** — backward for 1D pooling (gradient routing to pooling positions)
+- [x] **`Pool1DBack` refined** — proper max pooling (argmax tracking) and avg pooling (pool-size division) implementations; `pool_1d()` API updated to store pool_type in op_params
 
-Implemented in `src/types/enums.rs` (Op enum), `src/graph.rs` (dispatch + `get_backward_op`), and `src/backend/cpu/tensor_ops.rs` (backward functions).
+Implemented in `src/types/enums.rs` (Op enum), `src/graph.rs` (dispatch + `get_backward_op`), and `src/backend/cpu/tensor_ops.rs` (backward functions + unit tests for both max and avg pooling backward).
 
 ### Phase 12c: GroupNorm/L2Norm Backward — Complete ✅
 Added 2 new `*Back` normalization ops and implementations:
@@ -427,6 +429,18 @@ Added 4 new backward op variants implementing the highest-impact missing backwar
 - [x] **`ArgmaxBack`** — separate variant from `Argmax`: routes gradients only to indices that were the maximum, mapped in `get_backward_op()`
 
 Files: `src/types/enums.rs`, `src/graph.rs`, `src/backend/cpu/matmul.rs`, `src/backend/cpu/reduction_ops.rs`, `src/backend/cpu/mod.rs`
+
+### Phase 12e: Pool1D Backward Refinement — Complete ✅
+Previous `Pool1DBack` was a simplified implementation that distributed gradients evenly. Refined to proper derivatives:
+
+- [x] **Max pooling backward** — computes argmax indices for each pool window during backward, routes gradient only to the max-position (not all window elements)
+- [x] **Avg pooling backward** — divides gradient by pool window size and distributes equally across all elements
+- [x] **`pool_1d()` API** — updated to accept `pool_type` parameter (0=max, 1=avg), stored in `op_params[0]`
+- [x] **`op_params` layout** — `[0]=pool_type`, `[1]=ksize`, `[2]=stride`, `[3]=padding` (updated both forward and backward)
+- [x] **Two-phase backward** — for max pooling: (1) compute argmax indices from src data, (2) zero gradient buffer, (3) accumulate to argmax positions
+
+Files: `src/ops.rs`, `src/graph.rs`, `src/backend/cpu/tensor_ops.rs`, `tests/test_pool.rs`
+Tests: `test_pool_1d_back_max`, `test_pool_1d_back_avg` — verify gradient routing for both pooling types
 
 ### Quantized vec_dot SIMD (`src/backend/cpu/simd/`)
 - [x] **IQ5_K vec_dot** — implement `vec_dot_iq5_k_f32` with dispatch, scalar fallback, and AVX2/AVX512/NEON kernels
@@ -492,12 +506,14 @@ Files: `src/types/enums.rs`, `src/graph.rs`, `src/backend/cpu/matmul.rs`, `src/b
   - Added `Op::LayerNormBack` execution case in `graph.rs`
   - Added `normalize_layer_back()` test helper function
   - Added unit test `test_normalize_layer_back()`
-- [x] **Pool1D implementation** — pooling operation forward pass
+- [x] **`Pool1D implementation`** — pooling operation forward pass
   - Added full max/average pooling with kernel size, stride, and padding parameters
-  - Added `pool_1d()` public API function with parameters stored in op_params
+  - Added `pool_1d()` public API function with parameters stored in op_params ([0]=pool_type, [1]=ksize, [2]=stride, [3]=padding)
   - Added `pool_1d()` CPU backend implementation in `tensor_ops.rs`
   - Added `Op::Pool1D` execution case in `graph.rs`
   - Added unit tests for `pool_1d` with max pooling
+  - Added `Pool1DBack` backward pass with proper max pooling (argmax-based gradient routing) and avg pooling (uniform distribution across window)
+  - Added `test_pool_1d_back_max` and `test_pool_1d_back_avg` unit tests verifying gradient correctness
 - [x] **Pool2D implementation** — pooling operation forward pass
   - Added full 2D max/average pooling with kernel size, stride, and padding parameters
   - Added `pool_2d()` public API function with parameters stored in op_params
@@ -843,6 +859,7 @@ All normalization backward ops now support F32, F16, BF16, and quantized types (
 - ✅ **GetRowsBack** — gradient accumulation into source indices in `get_rows_back()`
 - ✅ **CrossEntropyLossBack** — full backward in `execute_cross_entropy_loss_back()`
 - ✅ **Pool2DBack** — pooling backward in `pool_2d_back()`
+- ✅ **Pool1DBack** — 1D pooling backward with proper max (argmax) and avg (pool-size division) paths
 - ✅ **RoPEBack** — rotary embedding backward in `execute_rope()`
 - ✅ **MulMatBack** — matrix multiply backward (`dA = dy * B^T`, `dB = A^T * dy`) in `matmul.rs` (F32/F16/BF16 + quantized)
 - ✅ **SumRowsBack** — uniform gradient distribution per row in `reduction_ops.rs`
@@ -866,6 +883,7 @@ All normalization backward ops now support F32, F16, BF16, and quantized types (
 - Numerical derivative verification via finite difference for all ops
 - Full test suite (593+ tests) passes
 - MulMatBack, SumRowsBack, ArgmaxBack, MulMatId added as Phase 12d
+- Pool1DBack refined (max/avg) as Phase 12e
 
 ## Stub Test Audit (Completed)
 

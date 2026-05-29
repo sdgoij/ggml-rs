@@ -34,9 +34,9 @@ fn test_pool_1d_avg_f32() {
     // Input tensor: 20 elements
     let input = ctx.new_tensor_1d(Type::F32, 20);
 
-    // Pool 1D: kernel=3, stride=3, padding=0
+    // Pool 1D: kernel=3, stride=3, padding=0, avg pooling
     // Output size: (20 - 3) / 3 + 1 = 6
-    let output = ggml_rs::ops::pool_1d(&input, 3, 3, 0);
+    let output = ggml_rs::ops::pool_1d(&input, 3, 3, 0, 1); // 1 = avg
 
     // Verify output shape
     assert_eq!(output.nelements(), 6);
@@ -50,7 +50,7 @@ fn test_pool_1d_avg_f16() {
 
     let input = ctx.new_tensor_1d(Type::F16, 20);
 
-    let output = ggml_rs::ops::pool_1d(&input, 3, 3, 0);
+    let output = ggml_rs::ops::pool_1d(&input, 3, 3, 0, 1); // 1 = avg
 
     assert_eq!(output.nelements(), 6);
 }
@@ -66,7 +66,7 @@ fn test_pool_1d_max_f32() {
 
     let input = ctx.new_tensor_1d(Type::F32, 20);
 
-    let output = ggml_rs::ops::pool_1d(&input, 3, 3, 0);
+    let output = ggml_rs::ops::pool_1d(&input, 3, 3, 0, 0); // 0 = max
 
     assert_eq!(output.nelements(), 6);
     assert_eq!(output.ne[0], 6);
@@ -79,7 +79,7 @@ fn test_pool_1d_max_f16() {
 
     let input = ctx.new_tensor_1d(Type::F16, 20);
 
-    let output = ggml_rs::ops::pool_1d(&input, 3, 3, 0);
+    let output = ggml_rs::ops::pool_1d(&input, 3, 3, 0, 0); // 0 = max
 
     assert_eq!(output.nelements(), 6);
 }
@@ -156,12 +156,12 @@ fn test_pool_1d_various_kernels() {
 
     let input = ctx.new_tensor_1d(Type::F32, 16);
 
-    // kernel=2, stride=2
-    let out1 = ggml_rs::ops::pool_1d(&input, 2, 2, 0);
+    // kernel=2, stride=2, max pooling
+    let out1 = ggml_rs::ops::pool_1d(&input, 2, 2, 0, 0);
     assert_eq!(out1.nelements(), 8);
 
-    // kernel=4, stride=4
-    let out2 = ggml_rs::ops::pool_1d(&input, 4, 4, 0);
+    // kernel=4, stride=4, max pooling
+    let out2 = ggml_rs::ops::pool_1d(&input, 4, 4, 0, 0);
     assert_eq!(out2.nelements(), 4);
 }
 
@@ -172,8 +172,8 @@ fn test_pool_1d_with_padding() {
 
     let input = ctx.new_tensor_1d(Type::F32, 10);
 
-    // kernel=3, stride=2, padding=1
+    // kernel=3, stride=2, padding=1, max pooling
     // Output: (10 - 3 + 2*1) / 2 + 1 = 5
-    let output = ggml_rs::ops::pool_1d(&input, 3, 2, 1);
+    let output = ggml_rs::ops::pool_1d(&input, 3, 2, 1, 0);
     assert_eq!(output.nelements(), 5);
 }

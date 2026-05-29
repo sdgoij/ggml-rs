@@ -1025,7 +1025,7 @@ fn test_pool_2d_avg_basic() {
 fn test_pool_1d_basic() {
     let mut ctx = make_ctx(10);
     let a = ctx.new_tensor_2d(Type::F32, 10, 3);
-    let result = pool_1d(&a, 3, 1, 0);
+    let result = pool_1d(&a, 3, 1, 0, 0); // 0 = max pooling
     assert!(result.ne[0] > 0);
 }
 

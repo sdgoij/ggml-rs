@@ -1468,15 +1468,16 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
         }
 
-        // Pool1D backward: route gradients to pooling positions
+        // Pool1D backward: compute gradients w.r.t. the input tensor
         Op::Pool1DBack => {
             if tensor.src[0].is_null() {
                 return Err(crate::Status::Failed);
             }
+            let pool_type = tensor.op_params[0];
             let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
             let t_ptr = tensor as *mut Tensor;
             unsafe {
-                cpu::tensor_ops::pool_1d_back(&mut *t_ptr, src);
+                cpu::tensor_ops::pool_1d_back(&mut *t_ptr, src, pool_type);
             }
         }
 
