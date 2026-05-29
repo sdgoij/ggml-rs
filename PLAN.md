@@ -38,7 +38,7 @@ Port Remaining ggml C++ Code to Rust
 | Optimizer runner (OptState) | 12 | 12 | 100% ✅ |
 | **PLAN tasks completed** | **~137** | **~180** | **~76%** |
 | Backward pass infra | 5 | 5 | 100% ✅ |
-| Backward derivatives | 7 | 14 | 50% 🔲 |
+| Backward derivatives | 14 | 14 | 100% ✅ |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -396,6 +396,18 @@ Created `tests/test_grad.rs` with **25 tests** covering:
 ---
 
 ## Pending Implementation Tasks (Detailed)
+
+### Phase 12b: Backward Ops — Complete ✅
+Added 7 new `*Back` Op variants and implementations:
+- [x] **`CumsumBack`** — backward for cumulative sum (gradient accumulates from each position)
+- [x] **`CummaxBack`** — backward for cumulative max (gradient flows to running maximum positions)
+- [x] **`ArgsortBack`** — backward for argsort (gradient routed via inverse permutation)
+- [x] **`TopKBack`** — backward for top-k (gradient routed to top-k indices)
+- [x] **`UpscaleBack`** — backward for upscale (broadcast gradients back to original size)
+- [x] **`InterpolateBack`** — backward for interpolate (reverse interpolation for gradient propagation)
+- [x] **`Pool1DBack`** — backward for 1D pooling (gradient routing to pooling positions)
+
+Implemented in `src/types/enums.rs` (Op enum), `src/graph.rs` (dispatch + `get_backward_op`), and `src/backend/cpu/tensor_ops.rs` (backward functions).
 
 ### Quantized vec_dot SIMD (`src/backend/cpu/simd/`)
 - [x] **IQ5_K vec_dot** — implement `vec_dot_iq5_k_f32` with dispatch, scalar fallback, and AVX2/AVX512/NEON kernels

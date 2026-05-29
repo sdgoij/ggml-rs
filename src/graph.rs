@@ -832,6 +832,28 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
                 cpu::execute_reduction(&mut *t_ptr, ReductionOp::Cummax, &*t_ptr);
             }
         }
+        // Cumsum backward: gradient accumulates from each position
+        Op::CumsumBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::tensor_ops::cumsum_back(&mut *t_ptr, src);
+            }
+        }
+        // Cummax backward: gradient accumulates at max positions
+        Op::CummaxBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::tensor_ops::cummax_back(&mut *t_ptr, src);
+            }
+        }
         Op::Argmax => {
             // Argmax backward: propagate gradients to the max indices
             if tensor.src[0].is_null() {
@@ -1256,6 +1278,19 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
         }
 
+        // Upscale backward: broadcast gradients back to original size
+        Op::UpscaleBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let scale_factor = tensor.op_params[0] as u32;
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::tensor_ops::upscale_back(&mut *t_ptr, src, scale_factor);
+            }
+        }
+
         // Interpolate
         Op::Interpolate => {
             if tensor.src[0].is_null() {
@@ -1265,6 +1300,18 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             let t_ptr = tensor as *mut Tensor;
             unsafe {
                 cpu::tensor_ops::interpolate_tensor(&mut *t_ptr, src);
+            }
+        }
+
+        // Interpolate backward: reverse interpolation to propagate gradients
+        Op::InterpolateBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::tensor_ops::interpolate_back(&mut *t_ptr, src);
             }
         }
 
@@ -1321,6 +1368,30 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             }
         }
 
+        // Argsort backward: route gradients according to inverse permutation
+        Op::ArgsortBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::tensor_ops::argsort_back(&mut *t_ptr, src);
+            }
+        }
+
+        // TopK backward: route gradients to top-k indices
+        Op::TopKBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::tensor_ops::top_k_back(&mut *t_ptr, src);
+            }
+        }
+
         // Pool operations
         Op::Pool1D => {
             let pool_type = tensor.op_params[0];
@@ -1331,6 +1402,18 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             let t_ptr = tensor as *mut Tensor;
             unsafe {
                 cpu::tensor_ops::pool_1d(&mut *t_ptr, src, pool_type);
+            }
+        }
+
+        // Pool1D backward: route gradients to pooling positions
+        Op::Pool1DBack => {
+            if tensor.src[0].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let t_ptr = tensor as *mut Tensor;
+            unsafe {
+                cpu::tensor_ops::pool_1d_back(&mut *t_ptr, src);
             }
         }
 
@@ -2603,6 +2686,8 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::Div => Op::Div,
         Op::Sum => Op::Sum,
         Op::Mean => Op::Mean,
+        Op::Cumsum => Op::CumsumBack,
+        Op::Cummax => Op::CummaxBack,
         Op::Norm => Op::Norm,
         Op::RMSNorm => Op::RMSNormBack,
         Op::LayerNorm => Op::LayerNormBack,
@@ -2631,6 +2716,11 @@ fn get_backward_op(forward_op: Op, _forward_params: &[i32; MAX_OP_PARAMS]) -> Op
         Op::Argmax => Op::Argmax,
         Op::CountEqual => Op::CountEqual,
         Op::GLU => Op::GLUBack,
+        Op::Argsort => Op::ArgsortBack,
+        Op::TopK => Op::TopKBack,
+        Op::Upscale => Op::UpscaleBack,
+        Op::Interpolate => Op::InterpolateBack,
+        Op::Pool1D => Op::Pool1DBack,
         _ => Op::None,
     }
 }
@@ -3366,6 +3456,33 @@ mod tests {
         assert_eq!(get_backward_op(Op::RoPE, &[0; MAX_OP_PARAMS]), Op::RoPEBack);
         assert_eq!(get_backward_op(Op::None, &[0; MAX_OP_PARAMS]), Op::None);
         assert_eq!(get_backward_op(Op::Dup, &[0; MAX_OP_PARAMS]), Op::None);
+
+        // Test new backward mappings
+        assert_eq!(
+            get_backward_op(Op::Cumsum, &[0; MAX_OP_PARAMS]),
+            Op::CumsumBack
+        );
+        assert_eq!(
+            get_backward_op(Op::Cummax, &[0; MAX_OP_PARAMS]),
+            Op::CummaxBack
+        );
+        assert_eq!(
+            get_backward_op(Op::Argsort, &[0; MAX_OP_PARAMS]),
+            Op::ArgsortBack
+        );
+        assert_eq!(get_backward_op(Op::TopK, &[0; MAX_OP_PARAMS]), Op::TopKBack);
+        assert_eq!(
+            get_backward_op(Op::Upscale, &[0; MAX_OP_PARAMS]),
+            Op::UpscaleBack
+        );
+        assert_eq!(
+            get_backward_op(Op::Interpolate, &[0; MAX_OP_PARAMS]),
+            Op::InterpolateBack
+        );
+        assert_eq!(
+            get_backward_op(Op::Pool1D, &[0; MAX_OP_PARAMS]),
+            Op::Pool1DBack
+        );
     }
 
     #[test]

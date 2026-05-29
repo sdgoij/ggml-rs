@@ -328,8 +328,12 @@ pub enum Op {
     SumRows,
     /// Cumulative sum
     Cumsum,
+    /// Cumulative sum backward
+    CumsumBack,
     /// Cumulative max
     Cummax,
+    /// Cumulative max backward
+    CummaxBack,
     /// Mean along rows
     Mean,
     /// Argmax along rows
@@ -428,14 +432,20 @@ pub enum Op {
     DepthwiseConvBackwardKernel,
     /// 1D pooling
     Pool1D,
+    /// 1D pooling backward
+    Pool1DBack,
     /// 2D pooling
     Pool2D,
     /// 2D pooling backward
     Pool2DBack,
     /// Upscale
     Upscale,
+    /// Upscale backward
+    UpscaleBack,
     /// Interpolate
     Interpolate,
+    /// Interpolate backward
+    InterpolateBack,
     /// Pad
     Pad,
     /// Reflect 1D pad
@@ -448,8 +458,12 @@ pub enum Op {
     TimestepEmbedding,
     /// Argsort
     Argsort,
+    /// Argsort backward
+    ArgsortBack,
     /// Top K
     TopK,
+    /// Top K backward
+    TopKBack,
     /// Leaky ReLU
     LeakyRelu,
     /// Triangular solve
@@ -534,7 +548,9 @@ impl Op {
             Op::Sum => "sum",
             Op::SumRows => "sum_rows",
             Op::Cumsum => "cumsum",
+            Op::CumsumBack => "cumsum_back",
             Op::Cummax => "cummax",
+            Op::CummaxBack => "cummax_back",
             Op::Mean => "mean",
             Op::Argmax => "argmax",
             Op::CountEqual => "count_equal",
@@ -584,17 +600,22 @@ impl Op {
             Op::DepthwiseConvBackwardInput => "depthwise_conv_backward_input",
             Op::DepthwiseConvBackwardKernel => "depthwise_conv_backward_kernel",
             Op::Pool1D => "pool_1d",
+            Op::Pool1DBack => "pool_1d_back",
             Op::Pool2D => "pool_2d",
             Op::Pool2DBack => "pool_2d_back",
             Op::Upscale => "upscale",
+            Op::UpscaleBack => "upscale_back",
             Op::Interpolate => "interpolate",
+            Op::InterpolateBack => "interpolate_back",
             Op::Pad => "pad",
             Op::PadReflect1D => "pad_reflect_1d",
             Op::Roll => "roll",
             Op::Arange => "arange",
             Op::TimestepEmbedding => "timestep_embedding",
             Op::Argsort => "argsort",
+            Op::ArgsortBack => "argsort_back",
             Op::TopK => "top_k",
+            Op::TopKBack => "top_k_back",
             Op::LeakyRelu => "leaky_relu",
             Op::Tri => "tri",
             Op::Fill => "fill",
@@ -649,7 +670,9 @@ impl Op {
             Op::Sum => "∑",
             Op::SumRows => "∑r",
             Op::Cumsum => "cumsum",
+            Op::CumsumBack => "cumsum_b",
             Op::Cummax => "cummax",
+            Op::CummaxBack => "cummax_b",
             Op::Mean => "mean",
             Op::Argmax => "argmax",
             Op::CountEqual => "count_eq",
@@ -699,17 +722,22 @@ impl Op {
             Op::DepthwiseConvBackwardInput => "dw_b_i",
             Op::DepthwiseConvBackwardKernel => "dw_b_k",
             Op::Pool1D => "pool_1d",
+            Op::Pool1DBack => "pool_1d_b",
             Op::Pool2D => "pool2d",
             Op::Pool2DBack => "pool2d_b",
             Op::Upscale => "upscale",
+            Op::UpscaleBack => "upscale_b",
             Op::Interpolate => "interpolate",
+            Op::InterpolateBack => "interpolate_b",
             Op::Pad => "pad",
             Op::PadReflect1D => "pad_r1d",
             Op::Roll => "roll",
             Op::Arange => "arange",
             Op::TimestepEmbedding => "timestep_emb",
             Op::Argsort => "argsort",
+            Op::ArgsortBack => "argsort_b",
             Op::TopK => "topk",
+            Op::TopKBack => "topk_b",
             Op::LeakyRelu => "leaky_relu",
             Op::Tri => "tri",
             Op::Fill => "fill",
