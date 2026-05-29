@@ -37,6 +37,8 @@ Port Remaining ggml C++ Code to Rust
 | Traits (tensor analysis) | 3 | 3 | 100% ✅ |
 | Optimizer runner (OptState) | 12 | 12 | 100% ✅ |
 | **PLAN tasks completed** | **~137** | **~180** | **~76%** |
+| Backward pass infra | 5 | 5 | 100% ✅ |
+| Backward derivatives | 7 | 14 | 50% 🔲 |
 
 ### Phase 1: Core Execution Engine (Critical Path)
 
@@ -314,7 +316,62 @@ Port Remaining ggml C++ Code to Rust
 - [ ] **Test suite parity** — run ggml's C++ tests against Rust implementation
 - [ ] **Numerical comparison** — verify output matches C++ ggml within tolerance
 
-### Phase 11: Documentation & API Stability
+### Phase 12: Backward Pass Completeness [NEW] [L327-400]
+
+See `tests/TESTPLAN.md` section "Backward Pass Audit" for detailed analysis.
+
+#### 12.1 Backward Pass Infrastructure — Complete ✅
+- [x] **`build_backward()`** — reverse topological backward graph construction (*`build_backward` in `graph.rs`*)
+- [x] **`get_backward_op()`** — forward → backward op mapping (*30+ op mappings in `graph.rs`*)
+- [x] **`graph_compute_backward()`** — backward node execution (*exists in `graph.rs`*)
+- [x] **`graph_zero_grads()`** — gradient initialization (*exists in `graph.rs`*)
+- [x] **`execute_node_op` backward dispatch** — per-op backward execution (*most ops covered in `graph.rs`*)
+- [x] **Tensor gradient read-back** — `collect_param_ptrs()` + `read_gradients()` in `OptState`
+
+#### 12.2 Backward Derivative Implementations — Partial 🔲
+
+**4 ops: backward op mapped but falls through to `_ => {}` (no derivative):**
+
+| Forward Op | Mapped Backward Op | Missing Derivative |
+|---|---|---|
+| `Sqrt` | `Sqrt` | `dx = dy * (1 / (2*sqrt(x)))` |
+| `Log` | `Log` | `dx = dy * (1/x)` |
+| `Sqr` | `Sqr` | `dx = dy * (2*x)` |
+| `Recipro` | `Recipro` | `dx = dy * (-1/x²)` |
+
+**3 ops: backward op mapped but uses identity (wrong):**
+
+| Forward Op | Mapped Backward Op | Problem |
+|---|---|---|
+| `Scale` | `Scale` | Identity when should be `dx0 = dy * scale` |
+| `Sin` | `Sin` | Identity when should be `dx = dy * cos(x)` |
+| `Cos` | `Cos` | Identity when should be `dx = dy * (-sin(x))` |
+
+**Other backward ops with proper derivative implementations:**
+- ✅ `Add1` (add forward pass + backward)
+- ✅ `Sub`, `Mul`, `Div` (identity backward for each input)
+- ✅ `Sum`, `Mean` (distributed gradient propagation)
+- ✅ `Norm`, `RMSNorm`, `LayerNorm` (dedicated back implementations)
+- ✅ `Softmax` (SoftmaxBack)
+- ✅ `Repeat` (RepeatBack)
+- ✅ `SiLU` (SiluBack)
+- ✅ `GLU` (GLUBack)
+- ✅ `GetRows` (GetRowsBack)
+- ✅ `CrossEntropyLoss` (CrossEntropyLossBack)
+- ✅ `Pool2D` (Pool2DBack)
+- ✅ `RoPE` (RoPEBack)
+
+#### 12.3 Per-Op Backward Tests — Missing 🔲
+
+`tests/test_ops.rs` (229 functions) has **zero** backward pass tests.
+Backward tests exist only in `tests/test_opt/` (4 tests covering end-to-end).
+
+**Required: per-op backward validation tests in `test_ops.rs`**
+- Test each backward op that has a derivative implementation
+- Verify gradient correctness against numerical derivative approximation
+- Test shape preservation through backward pass
+
+### Phase 13: Documentation & API Stability
 
 - [x] **Rustdoc documentation** — docstrings in `lib.rs`, core modules, `custom_ops.rs`, `allocator.rs`, `backend.rs`, etc.
 - [ ] **Migration guide** — C API to Rust API mapping
@@ -697,6 +754,42 @@ tests/test_opt/
 - `test_set_learning_rate_full` — tests learning rate alias method
 - `test_set_epsilon` — tests epsilon hyperparameter update
 - `test_set_beta` — tests beta hyperparameter update
+
+### Phase 12: Backward Pass Completeness (Audit)
+
+**Backward pass infrastructure is complete but 7 derivative implementations are missing/wrong.**
+
+#### 12.1 Complete ✅ (working backward ops)
+- ✅ **Add1** — dual-mode: forward pass when src[1] provided, backward when src[2] provided
+- ✅ **Sub, Mul, Div** — backward op mapped (same op), identity gradient propagation for each input
+- ✅ **Sum, Mean** — special-cased: `src[0].is_null()` means forward, else backward with distributed gradient
+- ✅ **Norm** — backward op mapped to itself (identity for backward)
+- ✅ **RMSNormBack** — dedicated backward implementation in `execute_normalization`
+- ✅ **LayerNormBack** — dedicated backward implementation (`dx = (1/(N*std)) * (N*dy - sum(dy) - x_hat*sum(dy*x_hat))`)
+- ✅ **SoftmaxBack** — dedicated backward in `ReductionOp::SoftmaxBack` path
+- ✅ **RepeatBack** — reverse repeat in `repeat_back_tensor()`
+- ✅ **SiluBack** — SiLU gradient in `silu_back()`
+- ✅ **GLUBack** — GLU gradient in `execute_glu_back()`
+- ✅ **GetRowsBack** — gradient accumulation into source indices in `get_rows_back()`
+- ✅ **CrossEntropyLossBack** — full backward in `execute_cross_entropy_loss_back()`
+- ✅ **Pool2DBack** — pooling backward in `pool_2d_back()`
+- ✅ **RoPEBack** — rotary embedding backward in `execute_rope()`
+
+#### 12.2 Missing Derivatives 🔲 (4 ops — backward op mapped, falls through to `_ => {}`)
+- 🔲 **Sqrt** — needs `dx = dy * (1 / (2*sqrt(x)))`
+- 🔲 **Log** — needs `dx = dy * (1/x)`
+- 🔲 **Sqr** — needs `dx = dy * (2*x)`
+- 🔲 **Recipro** — needs `dx = dy * (-1/x²)`
+
+#### 12.3 Wrong Backward (identity) 🔲 (3 ops — backward op mapped, identity when wrong)
+- 🔲 **Scale** — maps to `Scale`, currently identity; should be `dx0 = dy * scale`
+- 🔲 **Sin** — maps to `Sin`, currently identity; should be `dx = dy * cos(x)`
+- 🔲 **Cos** — maps to `Cos`, currently identity; should be `dx = dy * (-sin(x))`
+
+#### 12.4 Per-Op Backward Tests — Missing 🔲
+- `tests/test_ops.rs` (229 functions) has **zero** backward pass tests
+- Backward tests exist only in `tests/test_opt/` (4 end-to-end tests)
+- **Required:** per-op backward validation tests verifying gradient correctness
 
 ## Stub Test Audit (Completed)
 

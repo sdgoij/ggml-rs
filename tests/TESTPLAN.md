@@ -897,6 +897,65 @@ Total:            ~1200+ tests, all passing, 0 warnings
 
 ---
 
+## Backward Pass Audit [NEW]
+
+### 1. Backward Pass Infrastructure — Complete ✅
+**All infrastructure exists and works. Backward pass is wired through the graph engine.**
+
+| Component | Status | Location |
+|---|---|---|
+| `build_backward()` — reverse topological graph construction | ✅ | `graph.rs`
+| `get_backward_op()` — forward → backward op mapping (30+ ops) | ✅ | `graph.rs`
+| `graph_compute_backward()` — backward node execution | ✅ | `graph.rs`
+| `graph_zero_grads()` — gradient initialization | ✅ | `graph.rs`
+| `execute_node_op` backward dispatch | ✅ | `graph.rs`
+| Gradient read-back via `collect_param_ptrs()` + `read_gradients()` | ✅ | `OptState` in `runner.rs`
+
+### 2. Backward Derivative Implementations — Partial 🔲
+
+**4 ops: backward op mapped but falls through to `_ => {}` (no derivative):**
+
+| Forward Op | Mapped Backward Op | Missing Derivative | Implementation |
+|---|---|---|---|
+| `Sqrt` | `Sqrt` | `dx = dy * (1 / (2*sqrt(x)))` | needs implementation |
+| `Log` | `Log` | `dx = dy * (1/x)` | needs implementation |
+| `Sqr` | `Sqr` | `dx = dy * (2*x)` | needs implementation |
+| `Recipro` | `Recipro` | `dx = dy * (-1/x²)` | needs implementation |
+
+**3 ops: backward op mapped but uses identity (wrong):**
+
+| Forward Op | Mapped Backward Op | Problem |
+|---|---|---|
+| `Scale` | `Scale` | Identity when should be `dx0 = dy * scale` |
+| `Sin` | `Sin` | Identity when should be `dx = dy * cos(x)` |
+| `Cos` | `Cos` | Identity when should be `dx = dy * (-sin(x))` |
+
+**14 ops with correct backward implementations:**
+- ✅ `Add1` (dual-mode: forward/backward)
+- ✅ `Sub`, `Mul`, `Div` (identity backward for each input)
+- ✅ `Sum`, `Mean` (distributed gradient propagation)
+- ✅ `RMSNormBack` (dedicated backward in `execute_normalization`)
+- ✅ `LayerNormBack` (dedicated backward with full formula)
+- ✅ `SoftmaxBack` (dedicated backward in `ReductionOp`)
+- ✅ `RepeatBack` (`repeat_back_tensor`)
+- ✅ `SiluBack` (`silu_back`)
+- ✅ `GLUBack` (`execute_glu_back`)
+- ✅ `GetRowsBack` (`get_rows_back`)
+- ✅ `CrossEntropyLossBack` (`execute_cross_entropy_loss_back`)
+- ✅ `Pool2DBack` (`pool_2d_back`)
+- ✅ `RoPEBack` (`execute_rope`)
+- ✅ `Norm` (backward op mapped to itself — identity for backward)
+
+### 3. Per-Op Backward Tests — Missing 🔲
+**`tests/test_ops.rs` (229 functions) has zero backward pass tests.**
+Backward tests exist only in `tests/test_opt/` (4 end-to-end tests):
+- `test_graph_backward_gradient_flow` — end-to-end backward with graph
+- `test_opt_backward_wires_graph` — verifies backward build
+- `test_opt_graph_wiring` — verifies backward compute
+- `test_opt_backward_changes_weights` — verifies weights change
+
+**Required:** per-op backward validation tests in `test_ops.rs` verifying gradient correctness.
+
 ## Remaining Gaps from test-backend-ops (Addressed)
 
 ### 1. Full NMSE-based comparison for most ops ✅
@@ -909,8 +968,10 @@ Total:            ~1200+ tests, all passing, 0 warnings
 - `test_norm_nmse` - Norm output shape validation
 - `test_rms_norm_nmse` - RMS Norm output shape validation
 
-### 2. No backward/gradient tests 🔲
-**Status**: Not yet implemented (would require backward pass infrastructure)
+### 2. Backward/gradient tests — Partial ✅/🔲
+**Status**: Backward pass **infrastructure** is complete (build_backward, graph_compute_backward, execute_node_op dispatch, 14+ backward ops with derivatives). Per-op backward **tests** in `test_ops.rs` are missing (229 functions, 0 backward tests). 7 ops have missing/wrong derivatives (4 `_ => {}` stubs, 3 identity-when-wrong).
+
+**See:** "Backward Pass Audit" section above for full breakdown.
 
 ### 3. Fewer parameterized sizes than C++ 🔲
 **Status**: C++ has hundreds of parameterized sizes; Rust has basic coverage via `#[test_case]`
