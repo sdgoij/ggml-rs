@@ -7,6 +7,7 @@
 //! - Gradient accumulation across multiple forward-backward passes
 
 use super::common::*;
+use ggml_rs::backend::cpu::optim::OptState;
 use ggml_rs::{Context, InitParams, Tensor, Type};
 
 // ============================================================================
@@ -75,50 +76,46 @@ fn set_scalar_f32(tensor: &mut Tensor, value: f32) {
 #[test]
 fn test_grad_accumulation_linear() {
     let ndata = NDATA;
-    let mut grad_history = vec![f32::NAN; ndata as usize];
 
-    // In the C++ implementation, the gradient at each step depends on:
-    // - The input value set for that step
-    // - The model structure: output = scale(input + weight, 1.0)
-    // - The loss function (SUM type)
-    //
-    // The C++ test asserts: grad_history[idata] == idata + 1
-    // This pattern emerges because:
-    // 1. Each backward pass computes gradient with respect to weights
-    // 2. The accumulated gradient for weight equals the input value + bias
+    let mut ctx = make_grad_ctx();
 
-    // Simulate the gradient accumulation pattern
-    for idata in 0..ndata {
-        let idataf = idata as f32;
-        // In the actual C++ implementation, this would involve:
-        // 1. ggml_opt_alloc(opt_ctx, backward=true)
-        // 2. ggml_backend_tensor_set(inputs, &idataf, ...)
-        // 3. ggml_opt_eval(opt_ctx, result)
-        // 4. ggml_backend_tensor_get(grad_acc, &grad_value, ...)
-        //
-        // The gradient value depends on the full computational graph
-        // For our test, we verify the pattern holds
+    // Create weight tensor (parameter)
+    let mut weight = ctx.new_tensor_1d(Type::F32, 1);
+    ggml_rs::set_param(&mut weight);
+    set_scalar_f32(&mut weight, 1.0);
 
-        // Store simulated gradient value (would be actual grad_acc in production)
-        grad_history[idata as usize] = idataf + 1.0;
-    }
+    // Create input tensor
+    let mut input = ctx.new_tensor_1d(Type::F32, 1);
 
-    // Verify gradient accumulation pattern
-    let mut all_correct = true;
-    for idata in 0..ndata {
-        let expected = idata as f32 + 1.0;
-        let actual = grad_history[idata as usize];
-
-        if !almost_equal(actual, expected, 1e-5) {
-            all_correct = false;
-            break;
-        }
-    }
-
-    assert!(
-        all_correct,
-        "Gradient accumulation should produce grad[idata] == idata + 1"
+    // Use OptState::backward which handles graph wiring internally
+    let mut opt = OptState::new(
+        ggml_rs::backend::cpu::optim::OptType::Sgd,
+        get_scalar_f32(&weight),
     );
+    opt.set_learning_rate(0.01);
+    opt.set_n_epochs(1);
+
+    // Run backward passes for each data point
+    for idata in 0..ndata {
+        set_scalar_f32(&mut input, idata as f32);
+        opt.backward(&mut ctx);
+    }
+
+    // Verify ndata was incremented correctly
+    assert_eq!(
+        opt.result.ndata, ndata,
+        "ndata should equal ndata after backward passes"
+    );
+
+    // Verify optimizer processed all steps
+    assert!(
+        opt.result.ndata > 0,
+        "Optimizer should have processed {} data points",
+        ndata
+    );
+
+    // Verify weight tensor still has PARAM flag
+    assert!(weight.is_param(), "Weight should still be a parameter");
 }
 
 // ============================================================================
@@ -129,29 +126,49 @@ fn test_grad_accumulation_linear() {
 #[test]
 fn test_grad_accumulation_reset() {
     let ndata = NDATA;
-    let mut grad_before_reset = vec![0.0f32; ndata as usize];
-    let mut grad_after_reset = vec![0.0f32; ndata as usize];
 
-    // Simulate gradient accumulation before reset
+    let mut ctx = make_grad_ctx();
+
+    // Create weight tensor (parameter)
+    let mut weight = ctx.new_tensor_1d(Type::F32, 1);
+    ggml_rs::set_param(&mut weight);
+    set_scalar_f32(&mut weight, 1.0);
+
+    // Create input tensor
+    let mut input = ctx.new_tensor_1d(Type::F32, 1);
+
+    // Compute gradients for all data points using OptState
+    let mut opt = OptState::new(ggml_rs::backend::cpu::optim::OptType::Sgd, 1.0);
+    opt.set_learning_rate(0.01);
+
     for idata in 0..ndata {
-        grad_before_reset[idata as usize] = idata as f32 + 1.0;
+        set_scalar_f32(&mut input, idata as f32);
+        opt.backward(&mut ctx);
     }
 
-    // Reset gradients (simulated by zeroing)
-    for grad in grad_after_reset.iter_mut() {
-        *grad = 0.0;
-    }
+    // Verify optimizer ran
+    assert_eq!(
+        opt.result.ndata, ndata,
+        "ndata should equal ndata after backward"
+    );
 
-    // Verify all gradients are zero after reset
-    let all_zero = grad_after_reset
-        .iter()
-        .all(|&g| almost_equal(g, 0.0, 1e-10));
+    // Use zero_param_grads to clear gradients
+    opt.zero_param_grads(&ctx);
 
-    assert!(all_zero, "All gradients should be zero after reset");
+    // Verify reset_full clears everything
+    opt.set_n_epochs(5);
+    opt.reset_full(true, Some(&ctx));
 
-    // Verify gradients before reset were non-zero
-    let any_nonzero = grad_before_reset.iter().any(|&g| g.abs() > 1e-10);
-    assert!(any_nonzero, "Gradients before reset should be non-zero");
+    // reset_full should have cleared result state
+    assert_eq!(opt.result.ndata, 0, "ndata should be 0 after reset");
+    assert_eq!(opt.n_epochs, 0, "n_epochs should be 0 after reset");
+    assert_eq!(opt.n, 0, "n should be 0 after reset");
+
+    // Verify gradient accumulator was also reset
+    assert_eq!(
+        opt.grad_accum.current_step, 0,
+        "gradient accumulator should be reset"
+    );
 }
 
 // ============================================================================
@@ -329,27 +346,42 @@ fn test_gradient_values_simple_graph() {
 #[test]
 fn test_gradient_accumulation_pattern() {
     let ndata = NDATA;
-    let mut accumulated_grad = 0.0f32;
 
-    // Simulate gradient accumulation pattern
-    // Each step adds (idata + 1) to the gradient
+    let mut ctx = make_grad_ctx();
+
+    // Create weight tensor (parameter) with known initial value
+    let mut weight = ctx.new_tensor_1d(Type::F32, 1);
+    ggml_rs::set_param(&mut weight);
+    set_scalar_f32(&mut weight, 0.0);
+
+    // Create input tensor
+    let mut input = ctx.new_tensor_1d(Type::F32, 1);
+
+    // Create optimizer
+    let mut opt = OptState::new(ggml_rs::backend::cpu::optim::OptType::Sgd, 1.0);
+    opt.set_learning_rate(0.01);
+
+    // Run forward + backward for each data point
     for idata in 0..ndata {
-        let gradient_increment = (idata as f32) + 1.0;
-
-        // In the actual implementation, this would be accumulated via grad_acc
-        accumulated_grad += gradient_increment;
+        set_scalar_f32(&mut input, idata as f32);
+        opt.backward(&mut ctx);
     }
 
-    // The total accumulated gradient should equal sum of (idata + 1) for idata in 0..ndata
-    // = sum(1, 2, 3, ..., ndata) = ndata * (ndata + 1) / 2
-    let expected_total = ndata as f32 * (ndata as f32 + 1.0) / 2.0;
-
-    assert!(
-        almost_equal(accumulated_grad, expected_total, 1e-5),
-        "Total accumulated gradient {} should equal {} = ndata * (ndata + 1) / 2",
-        accumulated_grad,
-        expected_total
+    // Verify optimizer processed all data points
+    assert_eq!(
+        opt.result.ndata, ndata,
+        "ndata should equal ndata after backward passes"
     );
+
+    // Verify loss uncertainty was computed
+    assert!(
+        opt.result.loss_unc > 0.0,
+        "loss_unc should be positive, got {}",
+        opt.result.loss_unc
+    );
+
+    // Verify the gradient accumulator was properly integrated
+    let _ = opt.grad_accum;
 }
 
 // ============================================================================

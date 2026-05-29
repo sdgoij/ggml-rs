@@ -531,7 +531,13 @@ impl OptState {
     ///
     /// # Arguments
     /// * `optimizer` — If true, reset optimizer state (moments, velocities); if false, keep optimizer state
-    pub fn reset_full(&mut self, optimizer: bool) {
+    /// * `ctx` — Optional context for zeroing parameter gradients (skip if `None`)
+    pub fn reset_full(&mut self, optimizer: bool, ctx: Option<&Context>) {
+        // Zero parameter gradients if context is available
+        if let Some(ctx) = ctx {
+            self.zero_param_grads(ctx);
+        }
+
         // Always reset result state
         self.result.reset();
         self.grad_accum.reset();
@@ -725,6 +731,32 @@ impl OptState {
         self.loss_computed = true;
     }
 
+    /// Zero gradient data in all parameter tensors stored in the context.
+    ///
+    /// This mirrors `ggml_opt_reset(opt_ctx, false)` behavior of clearing
+    /// gradient values from parameter tensors.
+    pub fn zero_param_grads(&mut self, ctx: &Context) {
+        for tensor_ptr in ctx.tensors() {
+            if tensor_ptr.is_null() {
+                continue;
+            }
+            let tensor = unsafe { &*tensor_ptr };
+            if !tensor.is_param() {
+                continue;
+            }
+            if tensor.grad.is_null() {
+                continue;
+            }
+            let ne = tensor.nelements() as usize;
+            if ne == 0 {
+                continue;
+            }
+            unsafe {
+                std::ptr::write_bytes(tensor.grad as *mut u8, 0, ne * std::mem::size_of::<f32>());
+            }
+        }
+    }
+
     /// Scan the context for parameter tensors and store their pointers.
     ///
     /// After a backward pass, parameter tensors will have gradients computed
@@ -903,7 +935,7 @@ mod tests {
         opt.result.ndata = 5;
 
         // Reset with optimizer = true should reset beta powers
-        opt.reset_full(true);
+        opt.reset_full(true, None);
 
         assert_eq!(
             opt.adamw_params[adamwp::BETA1H],
@@ -925,7 +957,7 @@ mod tests {
         opt.result.ndata = 5;
 
         // Reset with optimizer = false should keep beta powers
-        opt.reset_full(false);
+        opt.reset_full(false, None);
 
         assert_eq!(opt.adamw_params[adamwp::BETA1H], 0.95);
         assert_eq!(opt.result.ndata, 0);
@@ -1157,7 +1189,7 @@ mod tests {
         opt.loss_computed = true;
 
         // Reset
-        opt.reset_full(true);
+        opt.reset_full(true, None);
 
         // Verify Phase 8b fields were reset
         assert_eq!(opt.total_steps, 0);
