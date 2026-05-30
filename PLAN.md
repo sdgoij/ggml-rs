@@ -38,7 +38,7 @@ Port Remaining ggml C++ Code to Rust
 | Traits (tensor analysis) | 3 | 3 | 100% ✅ |
 | Optimizer runner (OptState) | 12 | 12 | 100% ✅ |
 | Backward pass infra | 5 | 5 | 100% ✅ |
-| Backward derivatives | 20 | 20 | 100% ✅ |
+| Backward derivatives | 21 | 21 | 100% ✅ |
 | Pooling ops (fwd+bwd) | 12 | 12 | 100% ✅ |
 | **PLAN tasks completed** | **~137** | **~180** | **~76%** |
 
@@ -423,7 +423,7 @@ Implemented in `src/types/enums.rs` (NormalizationOp + Op enums), `src/graph.rs`
 Added 4 new backward op variants implementing the highest-impact missing backward paths:
 
 - [x] **`MulMatBack`** — backward for matrix multiply: `dA = dy * B^T`, `dB = A^T * dy` (highest-impact — every network with linear/affine layers) implemented in `src/backend/cpu/matmul.rs` for F32/F16/BF16 with quantized fallback
-- [x] **`MulMatIdBack`** — backward for indirect matrix multiply (placeholder for future gradient support via indexed row accumulation)
+- [x] **`MulMatIdBack`** — backward for indirect matrix multiply: `dA[idx[i]] += dy[i,:] @ B^T` (scatter into indexed rows of src0), `dB += A[idx]^T @ dy` (gradient for B), implemented in `src/backend/cpu/mod.rs` for F32/F16/BF16 with quantized fallback
 - [x] **`MulMatId`** — fixed stub that now reads `src[2]` (indices tensor) and selects rows from `src0` before multiplication, with F32/F16/BF16/quantized implementations
 - [x] **`SumRowsBack`** — backward for sum-rows: distributes gradient uniformly (`grad / row_size`) per row, implemented in `src/backend/cpu/reduction_ops.rs`
 - [x] **`ArgmaxBack`** — separate variant from `Argmax`: routes gradients only to indices that were the maximum, mapped in `get_backward_op()`
@@ -887,7 +887,7 @@ All normalization backward ops now support F32, F16, BF16, and quantized types (
 - Tests verify forward pass correctness and analytical gradient formulas
 - Numerical derivative verification via finite difference for all ops
 - Full test suite (593+ tests) passes
-- MulMatBack, SumRowsBack, ArgmaxBack, MulMatId added as Phase 12d
+- MulMatBack, SumRowsBack, ArgmaxBack, MulMatId, MulMatIdBack added as Phase 12d (all backward ops implemented)
 - Pool1DBack refined (max/avg) as Phase 12e
 
 ## Stub Test Audit (Completed)

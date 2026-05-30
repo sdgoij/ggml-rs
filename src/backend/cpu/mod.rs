@@ -936,3 +936,215 @@ pub fn execute_mul_mat_id(
         }
     }
 }
+
+/// Indirect matrix multiplication backward.
+///
+/// Given `dst = A[idx] @ B` where:
+/// - src0 (A) has shape (n_rows, dim)
+/// - src1 (B) has shape (dim, output_dim)
+/// - indices has shape (n_tokens)
+///
+/// Computes gradients:
+/// - dA[idx[i]] += dy[i,:] @ B^T (scatter into indexed rows of src0)
+/// - dB += A[idx]^T @ dy (gradient for B)
+pub fn execute_mul_mat_id_back(
+    dst: &mut crate::Tensor,
+    src0: &crate::Tensor,
+    src1: &crate::Tensor,
+    indices: &crate::Tensor,
+) {
+    use crate::types::Type;
+
+    let n_indices = indices.nelements() as usize;
+    let dim = src0.ne[1];
+    let output_dim = src1.ne[1];
+
+    let ne0 = src0.nelements() as usize;
+    let ne1 = src1.nelements() as usize;
+
+    // Zero src0.grad and src1.grad before accumulating
+    match src0.type_ {
+        Type::F32 => {
+            let d_a = unsafe { std::slice::from_raw_parts_mut(src0.grad as *mut f32, ne0) };
+            for v in d_a.iter_mut() {
+                *v = 0.0;
+            }
+        }
+        Type::F16 => {
+            let d_a = unsafe { std::slice::from_raw_parts_mut(src0.grad as *mut u16, ne0) };
+            for v in d_a.iter_mut() {
+                *v = 0;
+            }
+        }
+        Type::BF16 => {
+            let d_a = unsafe { std::slice::from_raw_parts_mut(src0.grad as *mut u16, ne0) };
+            for v in d_a.iter_mut() {
+                *v = 0;
+            }
+        }
+        _ => {
+            let nbytes = src0.nbytes();
+            let d_a = unsafe { std::slice::from_raw_parts_mut(src0.grad as *mut u8, nbytes) };
+            for byte in d_a.iter_mut() {
+                *byte = 0;
+            }
+        }
+    }
+
+    match src1.type_ {
+        Type::F32 => {
+            let d_b = unsafe { std::slice::from_raw_parts_mut(src1.grad as *mut f32, ne1) };
+            for v in d_b.iter_mut() {
+                *v = 0.0;
+            }
+        }
+        Type::F16 => {
+            let d_b = unsafe { std::slice::from_raw_parts_mut(src1.grad as *mut u16, ne1) };
+            for v in d_b.iter_mut() {
+                *v = 0;
+            }
+        }
+        Type::BF16 => {
+            let d_b = unsafe { std::slice::from_raw_parts_mut(src1.grad as *mut u16, ne1) };
+            for v in d_b.iter_mut() {
+                *v = 0;
+            }
+        }
+        _ => {
+            let nbytes = src1.nbytes();
+            let d_b = unsafe { std::slice::from_raw_parts_mut(src1.grad as *mut u8, nbytes) };
+            for byte in d_b.iter_mut() {
+                *byte = 0;
+            }
+        }
+    }
+
+    let indices_data = unsafe { std::slice::from_raw_parts(indices.data as *const i32, n_indices) };
+    let dy_data =
+        unsafe { std::slice::from_raw_parts(dst.data as *const f32, dst.nelements() as usize) };
+
+    match src0.type_ {
+        Type::F32 => {
+            let src0_data = unsafe { std::slice::from_raw_parts(src0.data as *const f32, ne0) };
+            let src1_data = unsafe { std::slice::from_raw_parts(src1.data as *const f32, ne1) };
+
+            let d_a = unsafe { std::slice::from_raw_parts_mut(src0.grad as *mut f32, ne0) };
+            let d_b = unsafe { std::slice::from_raw_parts_mut(src1.grad as *mut f32, ne1) };
+
+            for (idx, &row_idx) in indices_data.iter().enumerate() {
+                let row_idx = row_idx as usize;
+                let row_start = row_idx * dim as usize;
+                let dy_offset = idx * output_dim as usize;
+
+                for k in 0..dim as usize {
+                    let mut sum = 0.0_f32;
+                    for j in 0..output_dim as usize {
+                        sum += dy_data[dy_offset + j] * src1_data[k * output_dim as usize + j];
+                    }
+                    d_a[row_start + k] += sum;
+                }
+
+                // Accumulate into dB[k, j]: += dy[idx, j] * A[row_idx, k]
+                for k in 0..dim as usize {
+                    let val = src0_data[row_start + k];
+                    for j in 0..output_dim as usize {
+                        d_b[k * output_dim as usize + j] += dy_data[dy_offset + j] * val;
+                    }
+                }
+            }
+        }
+        Type::F16 => {
+            let src0_data = unsafe { std::slice::from_raw_parts(src0.data as *const u16, ne0) };
+            let src1_data = unsafe { std::slice::from_raw_parts(src1.data as *const u16, ne1) };
+
+            let d_a = unsafe { std::slice::from_raw_parts_mut(src0.grad as *mut f32, ne0) };
+            let d_b = unsafe { std::slice::from_raw_parts_mut(src1.grad as *mut f32, ne1) };
+
+            for (idx, &row_idx) in indices_data.iter().enumerate() {
+                let row_idx = row_idx as usize;
+                let row_start = row_idx * dim as usize;
+                let dy_offset = idx * output_dim as usize;
+
+                for k in 0..dim as usize {
+                    let mut sum = 0.0_f32;
+                    for j in 0..output_dim as usize {
+                        sum += dy_data[dy_offset + j]
+                            * crate::Fp16(src1_data[k * output_dim as usize + j]).to_f32();
+                    }
+                    d_a[row_start + k] += sum;
+                }
+
+                for k in 0..dim as usize {
+                    let val = crate::Fp16(src0_data[row_start + k]).to_f32();
+                    for j in 0..output_dim as usize {
+                        d_b[k * output_dim as usize + j] += dy_data[dy_offset + j] * val;
+                    }
+                }
+            }
+        }
+        Type::BF16 => {
+            let src0_data = unsafe { std::slice::from_raw_parts(src0.data as *const u16, ne0) };
+            let src1_data = unsafe { std::slice::from_raw_parts(src1.data as *const u16, ne1) };
+
+            let d_a = unsafe { std::slice::from_raw_parts_mut(src0.grad as *mut f32, ne0) };
+            let d_b = unsafe { std::slice::from_raw_parts_mut(src1.grad as *mut f32, ne1) };
+
+            for (idx, &row_idx) in indices_data.iter().enumerate() {
+                let row_idx = row_idx as usize;
+                let row_start = row_idx * dim as usize;
+                let dy_offset = idx * output_dim as usize;
+
+                for k in 0..dim as usize {
+                    let mut sum = 0.0_f32;
+                    for j in 0..output_dim as usize {
+                        sum += dy_data[dy_offset + j]
+                            * crate::Bf16 {
+                                bits: src1_data[k * output_dim as usize + j],
+                            }
+                            .to_f32();
+                    }
+                    d_a[row_start + k] += sum;
+                }
+
+                for k in 0..dim as usize {
+                    let val = crate::Bf16 {
+                        bits: src0_data[row_start + k],
+                    }
+                    .to_f32();
+                    for j in 0..output_dim as usize {
+                        d_b[k * output_dim as usize + j] += dy_data[dy_offset + j] * val;
+                    }
+                }
+            }
+        }
+        _ => {
+            // For quantized types, dequantize src0 and src1 to f32, compute gradients
+            let src0_f32 = matmul::dequantize_to_f32(src0);
+            let src1_f32 = matmul::dequantize_to_f32(src1);
+
+            let d_a = unsafe { std::slice::from_raw_parts_mut(src0.grad as *mut f32, ne0) };
+            let d_b = unsafe { std::slice::from_raw_parts_mut(src1.grad as *mut f32, ne1) };
+
+            for (idx, &row_idx) in indices_data.iter().enumerate() {
+                let row_idx = row_idx as usize;
+                let row_start = row_idx * dim as usize;
+                let dy_offset = idx * output_dim as usize;
+
+                for k in 0..dim as usize {
+                    let mut sum = 0.0_f32;
+                    for j in 0..output_dim as usize {
+                        sum += dy_data[dy_offset + j] * src1_f32[k * output_dim as usize + j];
+                    }
+                    d_a[row_start + k] += sum;
+                }
+
+                for k in 0..dim as usize {
+                    let val = src0_f32[row_start + k];
+                    for j in 0..output_dim as usize {
+                        d_b[k * output_dim as usize + j] += dy_data[dy_offset + j] * val;
+                    }
+                }
+            }
+        }
+    }
+}

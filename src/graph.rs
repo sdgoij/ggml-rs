@@ -1121,6 +1121,22 @@ pub(crate) fn execute_node_op(tensor: &mut Tensor) -> Result<(), crate::Status> 
             cpu::matmul::execute_mul_mat_back(tensor, src0, src1);
         }
 
+        // MulMatIdBack - indirect matrix multiplication backward
+        // Scatter gradient to indexed rows of src0, compute gradient for src1
+        // src[0]: key matrix A (forward input)
+        // src[1]: value matrix B (forward input)
+        // src[2]: indices (forward input)
+        // dst.grad: upstream gradient dy
+        Op::MulMatIdBack => {
+            if tensor.src[0].is_null() || tensor.src[1].is_null() || tensor.src[2].is_null() {
+                return Err(crate::Status::Failed);
+            }
+            let src0 = unsafe { &*(tensor.src[0] as *mut Tensor) };
+            let src1 = unsafe { &*(tensor.src[1] as *mut Tensor) };
+            let indices = unsafe { &*(tensor.src[2] as *mut Tensor) };
+            cpu::execute_mul_mat_id_back(tensor, src0, src1, indices);
+        }
+
         // Dup - duplicate tensor
         Op::Dup => {
             if tensor.src[0].is_null() {
