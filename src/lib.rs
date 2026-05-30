@@ -1,16 +1,123 @@
 //! # ggml-rs
 //!
-//! A Rust port of the [ggml](https://github.com/ggml-org/ggml) tensor library for machine learning.
+//! A Rust port of the [ggml](https://github.com/ggerganov/ggml) tensor library for machine learning.
 //!
 //! ## Overview
 //!
 //! This library implements:
 //!
-//! - A set of tensor operations
-//! - Automatic differentiation
-//! - Basic optimization algorithms
+//! - A set of tensor operations (unary, binary, reduction, normalization, matrix ops)
+//! - Automatic differentiation (forward and backward pass computation graphs)
+//! - Basic optimization algorithms (SGD with momentum, AdamW)
+//! - Quantization support (4-bit through 8-bit, K-quants, MXFP4, NVFP4)
+//! - GGUF file format reading and writing
+//! - CPU backend with SIMD optimizations
 //!
-//! ## Example
+//! ## Stable API (v1.0)
+//!
+//! The following items are guaranteed stable and will not change in backwards-incompatible ways
+//! until at least version 2.0:
+//!
+//! ### Core Types
+//! - `Tensor` — The core tensor data structure
+//! - `Context` — Memory context for tensor allocation
+//! - `Graph`, `GraphNode`, `GraphPlan` — Computation graph types
+//! - `Type` — Tensor data type enum (F32, F16, BF16, Q4_0, Q8_0, etc.)
+//! - `Op` — Operation type enum
+//! - `InitParams` — Initialization parameters
+//! - `Status` — Operation status codes
+//!
+//! ### Constants
+//! - `MAX_DIMS`, `MAX_PARAMS`, `MAX_SRC`, `MAX_N_THREADS`, `MAX_OP_PARAMS`
+//! - `DEFAULT_N_THREADS`, `DEFAULT_GRAPH_SIZE`, `MEM_ALIGN`
+//!
+//! ### Context Methods
+//! - `Context::new()`, `new_tensor_1d()` through `new_tensor_4d()`
+//! - `used_mem()`, `mem_size()`, `max_tensor_size()`, `reset()`, `tensors()`
+//!
+//! ### Tensor Methods
+//! - `nelements()`, `n_dims()`, `nrows()`, `nbytes()`, `nbytes_pad()`
+//! - `is_contiguous()`, `is_transposed()`, `is_permuted()`, `is_view()`
+//! - `is_leading_contiguous()`, `is_contiguous_dim_k()`, `can_repeat()`
+//! - `data_ptr()`, `data_ptr_mut()`, `is_input()`, `is_output()`, `is_param()`
+//!
+//! ### Graph Functions
+//! - `build_forward()`, `build_forward_expand()`, `build_forward_forward()`
+//! - `build_backward()`, `build_backward_all()`
+//! - `graph_compute()`, `graph_compute_backward()`
+//! - `graph_size()`, `graph_mem_size()`, `graph_dup()`, `graph_reset()`
+//! - `graph_zero_grads()`, `graph_acc_grad()`, `get_topological_order()`
+//!
+//! ### Tensor Operations (ops module)
+//! - **Unary**: `dup`, `abs`, `neg`, `step`, `tanh`, `elu`, `relu`, `sigmoid`,
+//!   `gelu`, `silu`, `exp`, `log`, `sqrt`, `sqr`, `round`, `trunc`, `ceil`, `floor`,
+//!   `reciprocal`, `sgn`, `expm1`, `softplus`, `leaky_relu`, `tanh`, `sin`, `cos`
+//! - **Binary**: `add`, `sub`, `mul`, `div`, `add1`, `mul_add`, `acc`, `scale`, `clamp`,
+//!   `contiguous`, `transpose`, `permute`, `reshape` (all dims), `view` (all dims),
+//!   `pad`, `repeat`, `concat`, `diag`, `diag_mask_inf`, `diag_mask_zero`
+//! - **Reduction**: `sum`, `sum_rows`, `mean`, `cumsum`, `cummax`, `argmax`, `top_k`,
+//!   `argsort`, `count_equal`
+//! - **Normalization**: `norm`, `rms_norm`, `layer_norm`, `group_norm`, `l2_norm`
+//! - **Matrix**: `mul_mat`, `mul_mat_id`, `out_prod`, `get_rows`
+//! - **Activation**: `softmax` (and `softmax_axis`)
+//! - **Positional**: `rope`, `timestep_embedding`, `arange`
+//! - **Convolution**: `conv_1d`, `conv_2d`, `conv_3d`, `im2col`, `get_rows`
+//! - **Pooling**: `pool_1d`, `pool_2d`
+//! - **Optimization**: `opt_step_sgd`, `opt_step_adamw`
+//!
+//! ### Standalone Utility Functions
+//! - `is_view()`, `is_view_of()`, `can_repeat()`, `is_transposed()`, `is_permuted()`
+//! - `nelements()`, `is_leading_contiguous()`, `is_contiguous_dim_k()`
+//! - `version()`, `commit()`, `pad()`
+//!
+//! ### Backend Abstraction
+//! - `Backend`, `BackendType`, `DeviceType`, `DeviceCaps`, `DeviceProps`
+//! - `BackendBuffer`, `BackendBufferType`, `BufferUsage`
+//! - `BackendRegistry`, `Scheduler`
+//!
+//! ### Allocator Types
+//! - `Gallocr`, `Tallocr`, `DynTallocr`, `VBuffer`
+//! - `TensorHash`, `NodeAlloc`, `LeafAlloc`
+//! - `AllocationError`, `BufferAddress`, `FreeBlock`
+//!
+//! ### Custom Operations
+//! - `CustomOp1`, `CustomOp2`, `CustomOp3` — Function pointer types
+//! - `CustomOp1Wrapper`, `CustomOp2Wrapper`, `CustomOp3Wrapper` — Wrappers
+//! - `CustomOp` — Unified enum
+//!
+//! ### Types Module
+//! - `Type` — All tensor data types
+//! - `Op` — All operation types
+//! - `UnaryOp`, `BinaryOp`, `NormOp` — Operation subtypes
+//! - `QuantType` — Quantization-specific types
+//!
+//! ### FFI Stability
+//!
+//! ggml-rs maintains FFI compatibility for the following:
+//!
+//! - `Tensor` struct layout matches the C `ggml_tensor` ABI layout (field order and
+//!   offsets are preserved for interop)
+//! - `Type` enum values match ggml's `ggml_type` integer values
+//! - `Op` enum values match ggml's `ggml_op` integer values
+//! - `Status` enum values match ggml's `ggml_status` values
+//! - Function pointer signatures in `custom_ops` module match `ggml_custom_t` types
+//! - `Fp16` and `Bf16` types are 16-bit integers matching the IEEE 754 binary
+//!   interchange format
+//!
+//! The following are *not* guaranteed to remain stable:
+//! - Internal module structure (private modules may be reorganized)
+//! - Implementation details of graph scheduling and allocation
+//! - Backend-specific types (CUDA, Metal, etc.) beyond their basic interfaces
+//! - The `hbm` (high-bandwidth memory) module
+//!
+//! ### Examples
+//!
+//! See the `examples/` directory for complete usage examples:
+//! - `llm_inference.rs` — LLM-style transformer inference pipeline
+//! - `training_loop.rs` — Training loop with forward/backward pass and optimizer
+//! - `tensor_traits_example.rs` — Tensor analysis and optimization hints
+//!
+//! ### Quick Start
 //!
 //! ```rust,no_run
 //! use ggml_rs::*;

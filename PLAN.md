@@ -387,13 +387,13 @@ Created `tests/test_grad.rs` with **25 tests** covering:
 
 **Validation:** All 25 tests pass. Full test suite (600+ tests) passes.
 
-### Phase 13: Documentation & API Stability
+### Phase 13: Documentation & API Stability [L390-400]
 
 - [x] **Rustdoc documentation** — docstrings in `lib.rs`, core modules, `custom_ops.rs`, `allocator.rs`, `backend.rs`, etc.
-- [ ] **Migration guide** — C API to Rust API mapping
-- [ ] **Examples** — LLM inference, training loops
-- [ ] **Stable API** — version 1.0 API surface
-- [ ] **FFI stability** — C-compatible export for interop
+- [x] **Migration guide** — C API to Rust API mapping → `MIGRATION.md` with comprehensive function mapping table, module layout, and C→Rust code examples
+- [x] **Examples** — LLM inference, training loops → `examples/llm_inference.rs` (transformer block with attention, LN, FFN), `examples/training_loop.rs` (forward/backward pass with SGD optimizer)
+- [x] **Stable API** — version 1.0 API surface → documented in `lib.rs` crate doc: all core types, constants, methods, graph functions, tensor ops, standalone utilities, backend/allocator/custom op types
+- [x] **FFI stability** — C-compatible export for interop → documented in `lib.rs` crate doc: Tensor struct layout, Type/Op/Status enum value compatibility, custom_ops function pointer signatures, Fp16/Bf16 IEEE 754 compatibility, unstable items list
 
 ---
 
