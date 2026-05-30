@@ -128,7 +128,7 @@ impl Type {
             Type::Q4_1 => 20, // 32*1/2 + min+delta
             Type::Q5_0 => 22,
             Type::Q5_1 => 24,
-            Type::Q8_0 => 34,
+            Type::Q8_0 => 258,
             Type::Q8_1 => 36,
             Type::Q2_K => 32,
             Type::Q3_K => 80,

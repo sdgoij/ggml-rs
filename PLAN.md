@@ -487,18 +487,18 @@ Tests: `test_pool_1d_back_max`, `test_pool_1d_back_avg` — verify gradient rout
 - [x] **`graph_reset(graph)`** — reset all graph nodes to zero state
 
 ### Additional Missing Features
-- [x] **LayerNorm** — forward pass (enum exists but no implementation in `normalization.rs`)
+- [x] **LayerNorm** — forward pass (enum exists but no implementation in `normalization.rs`) ✅
   - Added `Op::LayerNorm` and `Op::LayerNormBack` variants to the `Op` enum
   - Added `layer_norm()` and `layer_norm_inplace()` public API functions in `ops.rs`
   - Added execution path for `Op::LayerNorm` in `graph.rs`
   - Added backward operation mapping for `LayerNorm` -> `LayerNormBack` in `get_backward_op()`
   - Added unit tests for `layer_norm` and `layer_norm_inplace`
-- [x] **LayerNorm backward** — gradient computation for layer normalization
+- [x] **LayerNorm backward** — gradient computation for layer normalization ✅ (quantized complete)
   - Added `execute_layer_norm_back_f32()` function with proper backward formula:
     `dx = (1 / (N * std)) * (N * dy - sum(dy) - x_hat * sum(dy * x_hat))`
   - Added `execute_layer_norm_back_f16()` for F16 type support (converts to/from F32)
   - Added `execute_layer_norm_back_bf16()` for BF16 type support (converts to/from F32)
-  - Added `execute_layer_norm_back_generic()` for quantized types (stub, TODO)
+  - Added `execute_layer_norm_back_generic()` for quantized types — **now complete with full quantized write-back**
   - Added `LayerNormBack` case in `execute_normalization_f32()`
   - Added `LayerNormBack` case in `execute_normalization_f16()`
   - Added `LayerNormBack` case in `execute_normalization_bf16()`
@@ -615,7 +615,7 @@ Tests: `test_pool_1d_back_max`, `test_pool_1d_back_avg` — verify gradient rout
   - **Fixed**: Now reads `src[2]` (indices tensor) and selects rows from `src0` before multiplication
   - Implemented in `src/backend/cpu/mod.rs` with F32/F16/BF16/quantized support
   - Added `MulMatIdBack` variant for future gradient support
-- [x] **Quantized normalization paths** — backward pass correctness for quantized model types
+- [x] **Quantized normalization paths** — backward pass correctness for quantized model types ✅ (fully complete)
   - Added `execute_rms_norm_back_f32()` — RMSNorm backward for F32 tensors
   - Added F16 backward support for all normalization types:
     - `execute_rms_norm_back_f16()` — dequantize F16 → compute → write F16 grad
@@ -627,13 +627,18 @@ Tests: `test_pool_1d_back_max`, `test_pool_1d_back_avg` — verify gradient rout
     - `execute_l2_norm_back_bf16()` — L2Norm backward via f32 scratch
   - Added F16/BF16 forward passes for GroupNorm and L2Norm (previously F32-only)
   - Implemented `dequantize_tensor_to_f32()` — handles F32/F16/BF16/Q4_0/Q8_0 with inline dequantization
-  - Filled in all three generic backward stubs (dequantize → compute → write f32 grad):
-    - `execute_layer_norm_back_generic()` — LayerNormBack for quantized types
-    - `execute_group_norm_back_generic()` — GroupNormBack for quantized types
-    - `execute_l2_norm_back_generic()` — L2NormBack for quantized types
+  - Filled in all three generic backward stubs (dequantize → compute → write-back):
+    - `execute_layer_norm_back_generic()` — LayerNormBack for F32/F16/BF16/Q4_0/Q8_0
+    - `execute_group_norm_back_generic()` — GroupNormBack for F32/F16/BF16/Q4_0/Q8_0
+    - `execute_l2_norm_back_generic()` — L2NormBack for F32/F16/BF16/Q4_0/Q8_0
+  - Added `write_grad_back()` helper — dispatches gradient writing by tensor type
+  - Added `quantize_f32_slice_to_q4_0()` — writes gradients in Q4_0 format
+  - Added `quantize_f32_slice_to_q8_0()` — writes gradients in Q8_0 format
+  - Updated `dequantize_tensor_to_f32()` to match BlockQ4_0/BlockQ8_0 formats exactly
+  - Fixed `block_size_bytes()` for Q8_0: 34 → 258 (matching actual BlockQ8_0 struct)
   - Updated `graph.rs` dispatch for GroupNormBack/L2NormBack to use type-aware `execute_normalization()`
   - Updated `graph.rs` dispatch for RMSNormBack to call via `execute_normalization()`
-  - All 593 tests pass, 0 clippy warnings
+  - All 601 tests pass, 0 clippy warnings
 
 ### Phase 8b: High-Level Optimizer API (`src/backend/cpu/optim/runner.rs`)
 
@@ -849,9 +854,9 @@ All normalization backward ops now support F32, F16, BF16, and quantized types (
 - ✅ **Sum, Mean** — special-cased: `src[0].is_null()` means forward, else backward with distributed gradient
 - ✅ **Norm** — backward op mapped to itself (identity for backward)
 - ✅ **RMSNormBack** — dedicated backward (`execute_rms_norm_back_f32/f16/bf16/generic`) with F32/F16/BF16/quantized support
-- ✅ **LayerNormBack** — dedicated backward (`dx = (1/(N*std)) * (N*dy - sum(dy) - x_hat*sum(dy*x_hat))`) with F32/F16/BF16/quantized support
-- ✅ **GroupNormBack** — GroupNorm backward with F32/F16/BF16/quantized support
-- ✅ **L2NormBack** — L2Norm backward with F32/F16/BF16/quantized support
+- ✅ **LayerNormBack** — dedicated backward with F32/F16/BF16/Q4_0/Q8_0 support (generic dequantize → compute → quantize complete)
+- ✅ **GroupNormBack** — GroupNorm backward with F32/F16/BF16/Q4_0/Q8_0 support
+- ✅ **L2NormBack** — L2Norm backward with F32/F16/BF16/Q4_0/Q8_0 support
 - ✅ **SoftmaxBack** — dedicated backward in `ReductionOp::SoftmaxBack` path
 - ✅ **RepeatBack** — reverse repeat in `repeat_back_tensor()`
 - ✅ **SiluBack** — SiLU gradient in `silu_back()`

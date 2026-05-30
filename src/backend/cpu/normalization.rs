@@ -1450,30 +1450,36 @@ fn dequantize_tensor_to_f32(tensor: &crate::Tensor) -> Vec<f32> {
         Type::Q4_0 => {
             let src_data =
                 unsafe { std::slice::from_raw_parts(tensor.data as *const u8, tensor.nbytes()) };
-            let block_size = 64usize;
-            let block_bytes = 16usize;
+            let block_size = 32usize;
+            let block_bytes = 18usize; // BlockQ4_0 struct: [d:u16, qs:u8[16]]
             let n_blocks = nelements.div_ceil(block_size);
             for blk in 0..n_blocks {
                 let blk_start = blk * block_bytes;
                 if blk_start + block_bytes > src_data.len() {
                     break;
                 }
-                let scale_bits =
-                    src_data[blk_start] as u16 | ((src_data[blk_start + 1] as u16) << 8);
-                let scale = crate::Fp16(scale_bits).to_f32();
-                let delta_bits =
-                    src_data[blk_start + 2] as u16 | ((src_data[blk_start + 3] as u16) << 8);
-                let delta = crate::Fp16(delta_bits).to_f32();
-                let q_data = &src_data[blk_start + 4..blk_start + 12];
+                // BlockQ4_0 layout: [d:u16(2), qs:u8[16]]
+                let d_bits = src_data[blk_start] as u16 | ((src_data[blk_start + 1] as u16) << 8);
+                let d = crate::Fp16(d_bits).to_f32();
+                // Read full 16 bytes of qs data (32 elements)
+                let q_data = &src_data[blk_start + 2..blk_start + 2 + 16];
                 for (q, &q_val) in q_data.iter().enumerate() {
                     let val_lo = q_val & 0x0F;
                     let val_hi = q_val >> 4;
-                    let idx = blk * block_size + q * 8;
-                    for b in 0..8 {
-                        let bit = ((if b < 4 { val_lo } else { val_hi }) >> (b % 4)) & 1;
-                        let elem_idx = idx + b;
+                    let base = blk * block_size;
+                    // BlockQ4_0: nibbles are in range [0, 15], mapped to [-8, 7]
+                    for b in 0..4 {
+                        // lo nibble element
+                        let elem_idx = base + q * 2 + b;
                         if elem_idx < nelements {
-                            data[elem_idx] = scale * (bit as f32 * 2.0 - 1.0) + delta;
+                            let nibble_val = ((val_lo >> b) & 0x0F) as i32 - 8;
+                            data[elem_idx] = nibble_val as f32 * d;
+                        }
+                        // hi nibble element
+                        let elem_idx = base + q * 2 + 4 + b;
+                        if elem_idx < nelements {
+                            let nibble_val = ((val_hi >> b) & 0x0F) as i32 - 8;
+                            data[elem_idx] = nibble_val as f32 * d;
                         }
                     }
                 }
@@ -1493,14 +1499,11 @@ fn dequantize_tensor_to_f32(tensor: &crate::Tensor) -> Vec<f32> {
                 let scale_bits =
                     src_data[blk_start] as u16 | ((src_data[blk_start + 1] as u16) << 8);
                 let scale = crate::Fp16(scale_bits).to_f32();
-                for q in 0..128 {
-                    let idx = blk * block_size + q * 2;
-                    for b in 0..2 {
-                        let elem_idx = idx + b;
-                        if elem_idx < nelements {
-                            let val = (src_data[blk_start + 2 + q * 2 + b] as i16 as i32) << 3;
-                            data[elem_idx] = scale * val as f32;
-                        }
+                for q in 0..block_size {
+                    let elem_idx = blk * block_size + q;
+                    if elem_idx < nelements {
+                        let val = src_data[blk_start + 2 + q] as i8 as i32;
+                        data[elem_idx] = scale * val as f32;
                     }
                 }
             }
@@ -1529,10 +1532,12 @@ fn execute_layer_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor,
             n_elements.min(dst.nelements() as usize),
         )
     };
-    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
 
     let channels = src.ne[n_dims - 2];
     let channel_size = src.ne[n_dims - 1];
+
+    // Compute gradients in f32 first, then write back in the correct type
+    let mut grad_f32 = vec![0.0_f32; n_elements];
 
     for c in 0..channels {
         let start = c * channel_size;
@@ -1564,7 +1569,189 @@ fn execute_layer_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor,
         for i in 0..channel_size {
             let dx_i =
                 (channel_dy[i as usize] * n_f32 - sum_dy - x_hat[i as usize] * sum_dy_xhat) * scale;
-            grad_data[(start + i) as usize] = dx_i;
+            grad_f32[(start + i) as usize] = dx_i;
+        }
+    }
+
+    // Write gradients back in the appropriate format
+    match src.type_ {
+        crate::types::Type::F32 => {
+            let grad_data =
+                unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+            grad_data.copy_from_slice(&grad_f32);
+        }
+        crate::types::Type::F16 => {
+            let grad_data =
+                unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+            for (i, &g) in grad_f32.iter().enumerate() {
+                grad_data[i] = crate::Fp16::from_f32(g).0;
+            }
+        }
+        crate::types::Type::BF16 => {
+            let grad_data =
+                unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+            for (i, &g) in grad_f32.iter().enumerate() {
+                grad_data[i] = crate::Bf16::from_f32(g).bits;
+            }
+        }
+        crate::types::Type::Q4_0 => {
+            quantize_f32_slice_to_q4_0(&grad_f32, src.grad);
+        }
+        crate::types::Type::Q8_0 => {
+            quantize_f32_slice_to_q8_0(&grad_f32, src.grad);
+        }
+        _ => {
+            // Unknown type: leave gradients as zero (already initialized)
+        }
+    }
+}
+
+/// Write f32 gradients back to src.grad in the tensor's native format
+fn write_grad_back(src: &crate::Tensor, grad_f32: &[f32]) {
+    let n_elements = grad_f32.len();
+    match src.type_ {
+        crate::types::Type::F32 => {
+            let grad_data =
+                unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
+            grad_data.copy_from_slice(grad_f32);
+        }
+        crate::types::Type::F16 => {
+            let grad_data =
+                unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+            for (i, &g) in grad_f32.iter().enumerate() {
+                grad_data[i] = crate::Fp16::from_f32(g).0;
+            }
+        }
+        crate::types::Type::BF16 => {
+            let grad_data =
+                unsafe { std::slice::from_raw_parts_mut(src.grad as *mut u16, n_elements) };
+            for (i, &g) in grad_f32.iter().enumerate() {
+                grad_data[i] = crate::Bf16::from_f32(g).bits;
+            }
+        }
+        crate::types::Type::Q4_0 => {
+            quantize_f32_slice_to_q4_0(grad_f32, src.grad);
+        }
+        crate::types::Type::Q8_0 => {
+            quantize_f32_slice_to_q8_0(grad_f32, src.grad);
+        }
+        _ => {
+            // Unknown type: leave gradients as zero (already initialized)
+        }
+    }
+}
+
+/// Quantize an f32 gradient slice to Q4_0 format, writing raw bytes to dst (u8 pointer)
+/// Layout per block: [d:u16(2), qs:u8[16]] = 18 bytes (matching BlockQ4_0)
+fn quantize_f32_slice_to_q4_0(src: &[f32], dst: *mut std::ffi::c_void) {
+    const BLOCK_SIZE: usize = 32;
+    const BLOCK_BYTES: usize = 18; // BlockQ4_0 struct size
+    let n_elements = src.len();
+    let n_blocks = n_elements.div_ceil(BLOCK_SIZE);
+    let dst_bytes =
+        unsafe { std::slice::from_raw_parts_mut(dst as *mut u8, n_blocks * BLOCK_BYTES) };
+
+    for blk in 0..n_blocks {
+        let blk_start = blk * BLOCK_SIZE;
+        let blk_end = (blk_start + BLOCK_SIZE).min(n_elements);
+        let block = &src[blk_start..blk_end];
+
+        // Find absolute max
+        let (mut amax, mut max_val) = (0.0f32, 0.0f32);
+        for &v in block.iter() {
+            let av = v.abs();
+            if av > amax {
+                amax = av;
+                max_val = v;
+            }
+        }
+
+        // Q4_0: d = max / -8.0 (same as BlockQ4_0::quantize)
+        let d = max_val / -8.0;
+        let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+
+        // Write d (delta) as Fp16 at bytes 0-1
+        let d_bits = crate::Fp16::from_f32(d).0;
+        dst_bytes[blk * BLOCK_BYTES] = d_bits as u8;
+        dst_bytes[blk * BLOCK_BYTES + 1] = (d_bits >> 8) as u8;
+
+        // Quantize: each q produces 1 byte of qs data (2 elements)
+        // BlockQ4_0: quantized values are in range [-8, 7] stored as [0, 15]
+        let block_len = blk_end - blk_start;
+        for q in 0..block_len / 2 {
+            let local_idx0 = q * 2;
+            let local_idx1 = local_idx0 + 1;
+            // Map to [-8, 7] range, then add 8 to get [0, 15]
+            let val0 = if local_idx0 < block_len {
+                (block[local_idx0] * id).round().clamp(-8.0, 7.0) as i32 + 8
+            } else {
+                8
+            } as u8;
+            let val1 = if local_idx1 < block_len {
+                (block[local_idx1] * id).round().clamp(-8.0, 7.0) as i32 + 8
+            } else {
+                8
+            } as u8;
+
+            // Pack into single byte: low nibble = val0, high nibble = val1
+            dst_bytes[blk * BLOCK_BYTES + 2 + q] = val0 | (val1 << 4);
+        }
+
+        // Zero out remaining qs bytes for partial last block
+        let qs_bytes_used = blk_end - blk_start;
+        for i in qs_bytes_used..16 {
+            dst_bytes[blk * BLOCK_BYTES + 2 + i] = 0;
+        }
+    }
+}
+
+/// Quantize an f32 gradient slice to Q8_0 format, writing raw bytes to dst (u8 pointer)
+/// Layout: [scale:f16, qs:i8[256]] = 258 bytes per block (matching BlockQ8_0 struct)
+fn quantize_f32_slice_to_q8_0(src: &[f32], dst: *mut std::ffi::c_void) {
+    const BLOCK_SIZE: usize = 256;
+    const BLOCK_BYTES: usize = 258; // 2 header + 256 qs (matching BlockQ8_0)
+    let n_elements = src.len();
+    let n_blocks = n_elements.div_ceil(BLOCK_SIZE);
+    let dst_bytes =
+        unsafe { std::slice::from_raw_parts_mut(dst as *mut u8, n_blocks * BLOCK_BYTES) };
+
+    for blk in 0..n_blocks {
+        let blk_start = blk * BLOCK_SIZE;
+        let blk_end = (blk_start + BLOCK_SIZE).min(n_elements);
+        let block = &src[blk_start..blk_end];
+
+        // Find absolute max
+        let mut max = 0.0f32;
+        for &v in block.iter() {
+            let av = v.abs();
+            if av > max {
+                max = av;
+            }
+        }
+
+        let d = max / 127.0;
+        let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+
+        // Write scale as Fp16
+        let scale_bits = crate::Fp16::from_f32(d).0;
+        dst_bytes[blk * BLOCK_BYTES] = scale_bits as u8;
+        dst_bytes[blk * BLOCK_BYTES + 1] = (scale_bits >> 8) as u8;
+
+        // Quantize: write quantized values as raw i8 (not shifted, matching BlockQ8_0::quantize)
+        for q in 0..(blk_end - blk_start) {
+            let idx = blk_start + q;
+            let val = if idx < blk_end {
+                (block[idx] * id).round() as i8
+            } else {
+                0
+            };
+            dst_bytes[blk * BLOCK_BYTES + 2 + q] = val as u8;
+        }
+
+        // Zero out remaining qs bytes for partial last block
+        let qs_used = blk_end - blk_start;
+        for i in qs_used..BLOCK_SIZE {
+            dst_bytes[blk * BLOCK_BYTES + 2 + i] = 0;
         }
     }
 }
@@ -1585,7 +1772,6 @@ fn execute_group_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor,
             n_elements.min(dst.nelements() as usize),
         )
     };
-    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
 
     let n_channels = src.ne[n_dims - 2];
     let channel_size = src.ne[n_dims - 1];
@@ -1595,15 +1781,20 @@ fn execute_group_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor,
         n_channels as usize
     };
 
+    // Compute gradients in f32 first
+    let mut grad_f32 = vec![0.0_f32; n_elements];
     normalize_group_back(
         &x_f32,
         dy_data,
-        grad_data,
+        &mut grad_f32,
         eps,
         n_groups,
         n_channels as usize,
         channel_size as usize,
     );
+
+    // Write back in the appropriate format
+    write_grad_back(src, &grad_f32);
 }
 
 /// Generic L2Norm backward for quantized types
@@ -1622,10 +1813,12 @@ fn execute_l2_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, ep
             n_elements.min(dst.nelements() as usize),
         )
     };
-    let grad_data = unsafe { std::slice::from_raw_parts_mut(src.grad as *mut f32, n_elements) };
 
     let channels = src.ne[n_dims - 2];
     let channel_size = src.ne[n_dims - 1];
+
+    // Compute gradients in f32 first
+    let mut grad_f32 = vec![0.0_f32; n_elements];
 
     for c in 0..channels {
         let start = c * channel_size;
@@ -1644,9 +1837,12 @@ fn execute_l2_norm_back_generic(dst: &mut crate::Tensor, src: &crate::Tensor, ep
         for i in 0..channel_size {
             let i_usize = i as usize;
             let dx_i = channel_dy[i_usize] * inv_norm - channel_x[i_usize] * dot_x_dy / norm3;
-            grad_data[(start + i) as usize] = dx_i;
+            grad_f32[(start + i) as usize] = dx_i;
         }
     }
+
+    // Write back in the appropriate format
+    write_grad_back(src, &grad_f32);
 }
 
 #[cfg(test)]
@@ -1731,5 +1927,400 @@ mod tests {
             "Gradient sum {} should be close to 0",
             sum_dx
         );
+    }
+
+    #[test]
+    fn test_layer_norm_back_generic_f32() {
+        // Test LayerNormBack on a 2-channel, 4-element tensor (F32 type)
+        let ne = [4, 2, 0, 0]; // 2 channels of 4
+        let mut src = crate::Tensor::new(Type::F32, &ne);
+        let n_elements = 8;
+
+        // Allocate source data
+        let src_layout = std::alloc::Layout::from_size_align(n_elements * 4, 4).unwrap();
+        let src_ptr = unsafe { std::alloc::alloc(src_layout) };
+        assert!(!src_ptr.is_null());
+        let src_f32 = unsafe { std::slice::from_raw_parts_mut(src_ptr as *mut f32, n_elements) };
+
+        // Fill with test data: channel 0 = [1, 2, 3, 4], channel 1 = [5, 6, 7, 8]
+        src_f32.copy_from_slice(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+        src.data = src_ptr as *mut std::ffi::c_void;
+
+        // Allocate gradient buffer (upstream dy)
+        let grad_layout = std::alloc::Layout::from_size_align(n_elements * 4, 4).unwrap();
+        let grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!grad_ptr.is_null());
+        let mut dst = crate::Tensor::new(Type::F32, &ne);
+        dst.grad = grad_ptr as *mut std::ffi::c_void;
+
+        // Set upstream gradient
+        let dy_data = unsafe { std::slice::from_raw_parts_mut(grad_ptr as *mut f32, n_elements) };
+        dy_data.copy_from_slice(&[1.0, 0.5, 0.3, 0.2, 0.1, 0.1, 0.1, 0.1]);
+
+        // Allocate src.grad (gradient output)
+        let src_grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!src_grad_ptr.is_null());
+        src.grad = src_grad_ptr as *mut std::ffi::c_void;
+        let src_grad_f32 =
+            unsafe { std::slice::from_raw_parts_mut(src_grad_ptr as *mut f32, n_elements) };
+        for val in src_grad_f32 {
+            *val = 0.0;
+        }
+
+        // Run backward pass
+        execute_layer_norm_back_generic(&mut dst, &src, 1e-5);
+
+        // Read and verify results
+        let result = unsafe { std::slice::from_raw_parts(src_grad_ptr as *const f32, n_elements) };
+        for &val in result {
+            assert!(val.is_finite(), "Gradient should be finite: {}", val);
+        }
+
+        // Check that gradients are non-zero (non-trivial computation occurred)
+        let non_zero_count = result.iter().filter(|&&x| x.abs() > 1e-10).count();
+        assert!(
+            non_zero_count > 0,
+            "Expected some non-zero gradients, got none"
+        );
+
+        // Cleanup
+        unsafe {
+            std::alloc::dealloc(src_ptr, src_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(grad_ptr, grad_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(src_grad_ptr, grad_layout);
+        }
+    }
+
+    #[test]
+    fn test_layer_norm_back_generic_q4_0() {
+        // Test LayerNormBack on a Q4_0 tensor
+        let ne = [1, 64, 0, 0]; // 1 channel of 64 elements (2 Q4_0 blocks)
+        let mut src = crate::Tensor::new(Type::Q4_0, &ne);
+
+        // Allocate source data using tensor.nbytes()
+        let nbytes = src.nbytes();
+        let src_layout = std::alloc::Layout::from_size_align(nbytes, 16).unwrap();
+        let src_ptr = unsafe { std::alloc::alloc(src_layout) };
+        assert!(!src_ptr.is_null());
+        src.data = src_ptr as *mut std::ffi::c_void;
+
+        // Write simple test data, properly quantized to Q4_0 format
+        let test_data: Vec<f32> = (0..64).map(|i| (i as f32 - 31.5) / 8.0).collect();
+        let n_blocks = src.nbytes() / 18;
+        let data_bytes =
+            unsafe { std::slice::from_raw_parts_mut(src_ptr as *mut u8, src.nbytes()) };
+        for blk in 0..n_blocks.min(2) {
+            let blk_start = blk * 18;
+            let block = &test_data[blk * 32..(blk * 32 + 32).min(64)];
+            let block_ref: [f32; 32] = block
+                .iter()
+                .cloned()
+                .chain(std::iter::repeat(0.0).take(32 - block.len()))
+                .collect::<Vec<f32>>()
+                .try_into()
+                .unwrap();
+            let block_q = crate::types::quant::BlockQ4_0::quantize(&block_ref);
+            let block_q_bytes = bytemuck::bytes_of(&block_q);
+            data_bytes[blk_start..blk_start + 18].copy_from_slice(block_q_bytes);
+        }
+
+        // Allocate gradient buffers
+        let grad_layout = std::alloc::Layout::from_size_align(64 * 4, 4).unwrap();
+        let grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!grad_ptr.is_null());
+        let mut dst = crate::Tensor::new(Type::F32, &ne);
+        dst.grad = grad_ptr as *mut std::ffi::c_void;
+
+        let dy_data = unsafe { std::slice::from_raw_parts_mut(grad_ptr as *mut f32, 64) };
+        dy_data.copy_from_slice(&test_data);
+
+        // Allocate src.grad using tensor.nbytes()
+        let src_grad_bytes = src.nbytes();
+        let src_grad_layout = std::alloc::Layout::from_size_align(src_grad_bytes, 16).unwrap();
+        let src_grad_ptr = unsafe { std::alloc::alloc(src_grad_layout) };
+        assert!(!src_grad_ptr.is_null());
+        src.grad = src_grad_ptr as *mut std::ffi::c_void;
+
+        // Run backward pass
+        execute_layer_norm_back_generic(&mut dst, &src, 1e-5);
+
+        // Verify the quantized output is non-trivial
+        let grad_bytes =
+            unsafe { std::slice::from_raw_parts(src_grad_ptr as *const u8, src_grad_bytes) };
+        // Check that scale factors are non-zero (indicating non-trivial gradients)
+        let mut has_nonzero = false;
+        let block_bytes = 18usize;
+        let n_blocks = src_grad_bytes / block_bytes;
+        for blk in 0..n_blocks {
+            let blk_start = blk * block_bytes;
+            let d_bits = grad_bytes[blk_start] as u16 | ((grad_bytes[blk_start + 1] as u16) << 8);
+            let d = crate::Fp16(d_bits).to_f32();
+            eprintln!("DEBUG Q4_0: blk={}, d={}", blk, d);
+            if d.abs() > 1e-6 {
+                has_nonzero = true;
+                break;
+            }
+        }
+        eprintln!("DEBUG Q4_0: has_nonzero = {}", has_nonzero);
+        assert!(has_nonzero, "Expected non-trivial Q4_0 gradients");
+
+        unsafe {
+            std::alloc::dealloc(src_ptr, src_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(grad_ptr, grad_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(src_grad_ptr, src_grad_layout);
+        }
+    }
+
+    #[test]
+    fn test_layer_norm_back_generic_q8_0() {
+        // Test LayerNormBack on a Q8_0 tensor
+        let ne = [1, 256, 0, 0]; // 1 channel of 256 elements (1 Q8_0 block)
+        let mut src = crate::Tensor::new(Type::Q8_0, &ne);
+
+        // Allocate source data using tensor.nbytes()
+        let nbytes = src.nbytes();
+        let src_layout = std::alloc::Layout::from_size_align(nbytes, 16).unwrap();
+        let src_ptr = unsafe { std::alloc::alloc(src_layout) };
+        assert!(!src_ptr.is_null());
+        src.data = src_ptr as *mut std::ffi::c_void;
+
+        // Write simple test data, properly quantized to Q8_0 format
+        let test_data: Vec<f32> = (0..256).map(|i| (i as f32 - 127.5) / 32.0).collect();
+        // Write as raw bytes to match Q8_0 block structure
+        let n_blocks = src.nbytes() / 258;
+        let data_bytes =
+            unsafe { std::slice::from_raw_parts_mut(src_ptr as *mut u8, src.nbytes()) };
+        for blk in 0..n_blocks.min(1) {
+            let blk_start = blk * 258;
+            let block = &test_data[blk * 256..(blk * 256 + 256).min(256)];
+            let block_ref: [f32; 256] = block
+                .iter()
+                .cloned()
+                .chain(std::iter::repeat(0.0).take(256 - block.len()))
+                .collect::<Vec<f32>>()
+                .try_into()
+                .unwrap();
+            let block_q = crate::types::quant::BlockQ8_0::quantize(&block_ref);
+            let block_q_bytes = bytemuck::bytes_of(&block_q);
+            data_bytes[blk_start..blk_start + 258].copy_from_slice(block_q_bytes);
+        }
+
+        // Allocate gradient buffers
+        let grad_layout = std::alloc::Layout::from_size_align(256 * 4, 4).unwrap();
+        let grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!grad_ptr.is_null());
+        let mut dst = crate::Tensor::new(Type::F32, &ne);
+        dst.grad = grad_ptr as *mut std::ffi::c_void;
+
+        let dy_data = unsafe { std::slice::from_raw_parts_mut(grad_ptr as *mut f32, 256) };
+        dy_data.copy_from_slice(&test_data);
+
+        let src_grad_bytes = src.nbytes();
+        let src_grad_layout = std::alloc::Layout::from_size_align(src_grad_bytes, 16).unwrap();
+        let src_grad_ptr = unsafe { std::alloc::alloc(src_grad_layout) };
+        assert!(!src_grad_ptr.is_null());
+        src.grad = src_grad_ptr as *mut std::ffi::c_void;
+
+        // Run backward pass
+        execute_layer_norm_back_generic(&mut dst, &src, 1e-5);
+
+        // Verify the quantized output is non-trivial
+        let grad_bytes =
+            unsafe { std::slice::from_raw_parts(src_grad_ptr as *const u8, src_grad_bytes) };
+        let mut has_nonzero = false;
+        let block_bytes = 258usize;
+        let n_blocks = src_grad_bytes / block_bytes;
+        for blk in 0..n_blocks {
+            let blk_start = blk * block_bytes;
+            let d_bits = grad_bytes[blk_start] as u16 | ((grad_bytes[blk_start + 1] as u16) << 8);
+            let d = crate::Fp16(d_bits).to_f32();
+            if d.abs() > 1e-6 {
+                has_nonzero = true;
+                break;
+            }
+        }
+        assert!(has_nonzero, "Expected non-trivial Q8_0 gradients");
+
+        unsafe {
+            std::alloc::dealloc(src_ptr, src_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(grad_ptr, grad_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(src_grad_ptr, src_grad_layout);
+        }
+    }
+
+    #[test]
+    fn test_layer_norm_back_generic_f16() {
+        // Test LayerNormBack on an F16 tensor
+        let ne = [4, 2, 0, 0]; // 2 channels of 4
+        let mut src = crate::Tensor::new(Type::F16, &ne);
+        let n_elements = 8;
+
+        let src_layout = std::alloc::Layout::from_size_align(n_elements * 2, 2).unwrap();
+        let src_ptr = unsafe { std::alloc::alloc(src_layout) };
+        assert!(!src_ptr.is_null());
+        src.data = src_ptr as *mut std::ffi::c_void;
+
+        let test_data = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        let f16_slice = unsafe { std::slice::from_raw_parts_mut(src_ptr as *mut u16, n_elements) };
+        for (i, &v) in test_data.iter().enumerate() {
+            f16_slice[i] = crate::Fp16::from_f32(v).0;
+        }
+
+        let grad_layout = std::alloc::Layout::from_size_align(n_elements * 4, 4).unwrap();
+        let grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!grad_ptr.is_null());
+        let mut dst = crate::Tensor::new(Type::F32, &ne);
+        dst.grad = grad_ptr as *mut std::ffi::c_void;
+
+        let dy_data = unsafe { std::slice::from_raw_parts_mut(grad_ptr as *mut f32, n_elements) };
+        dy_data.copy_from_slice(&test_data);
+
+        let src_grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!src_grad_ptr.is_null());
+        src.grad = src_grad_ptr as *mut std::ffi::c_void;
+
+        execute_layer_norm_back_generic(&mut dst, &src, 1e-5);
+
+        let result = unsafe { std::slice::from_raw_parts(src_grad_ptr as *const u16, n_elements) };
+        let result_f32: Vec<f32> = result
+            .iter()
+            .map(|&bits| crate::Fp16(bits).to_f32())
+            .collect();
+
+        for &val in &result_f32 {
+            assert!(val.is_finite(), "Gradient should be finite: {}", val);
+        }
+
+        let non_zero_count = result_f32.iter().filter(|&&x| x.abs() > 1e-5).count();
+        assert!(
+            non_zero_count > 0,
+            "Expected some non-zero gradients, got none"
+        );
+
+        unsafe {
+            std::alloc::dealloc(src_ptr, src_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(grad_ptr, grad_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(src_grad_ptr, grad_layout);
+        }
+    }
+
+    #[test]
+    fn test_l2_norm_back_generic() {
+        // Test L2Norm backward on F32
+        let ne = [4, 2, 0, 0];
+        let mut src = crate::Tensor::new(Type::F32, &ne);
+        let n_elements = 8;
+
+        let src_layout = std::alloc::Layout::from_size_align(n_elements * 4, 4).unwrap();
+        let src_ptr = unsafe { std::alloc::alloc(src_layout) };
+        assert!(!src_ptr.is_null());
+        let src_f32 = unsafe { std::slice::from_raw_parts_mut(src_ptr as *mut f32, n_elements) };
+        src_f32.copy_from_slice(&[3.0, 0.0, 4.0, 0.0, 1.0, 5.0, 9.0, 2.0]);
+        src.data = src_ptr as *mut std::ffi::c_void;
+
+        let grad_layout = std::alloc::Layout::from_size_align(n_elements * 4, 4).unwrap();
+        let grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!grad_ptr.is_null());
+        let mut dst = crate::Tensor::new(Type::F32, &ne);
+        dst.grad = grad_ptr as *mut std::ffi::c_void;
+
+        let dy_data = unsafe { std::slice::from_raw_parts_mut(grad_ptr as *mut f32, n_elements) };
+        dy_data.copy_from_slice(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+
+        let src_grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!src_grad_ptr.is_null());
+        src.grad = src_grad_ptr as *mut std::ffi::c_void;
+
+        execute_l2_norm_back_generic(&mut dst, &src, 1e-5);
+
+        let result = unsafe { std::slice::from_raw_parts(src_grad_ptr as *const f32, n_elements) };
+        for &val in result {
+            assert!(val.is_finite(), "Gradient should be finite: {}", val);
+        }
+
+        unsafe {
+            std::alloc::dealloc(src_ptr, src_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(grad_ptr, grad_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(src_grad_ptr, grad_layout);
+        }
+    }
+
+    #[test]
+    fn test_group_norm_back_generic() {
+        // Test GroupNorm backward on F32
+        let ne = [4, 4, 1, 0]; // 4 channels, each of 4 elements, 1 batch
+        let mut src = crate::Tensor::new(Type::F32, &ne);
+        let n_elements = 64; // 4 * 4 * 4
+
+        let src_layout = std::alloc::Layout::from_size_align(n_elements * 4, 4).unwrap();
+        let src_ptr = unsafe { std::alloc::alloc(src_layout) };
+        assert!(!src_ptr.is_null());
+        let src_f32 = unsafe { std::slice::from_raw_parts_mut(src_ptr as *mut f32, n_elements) };
+        for i in 0..n_elements {
+            src_f32[i] = (i as f32) / 10.0;
+        }
+        src.data = src_ptr as *mut std::ffi::c_void;
+        src.op_params[0] = 2; // 2 groups
+
+        let grad_layout = std::alloc::Layout::from_size_align(n_elements * 4, 4).unwrap();
+        let grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!grad_ptr.is_null());
+        let mut dst = crate::Tensor::new(Type::F32, &ne);
+        dst.grad = grad_ptr as *mut std::ffi::c_void;
+
+        let dy_data = unsafe { std::slice::from_raw_parts_mut(grad_ptr as *mut f32, n_elements) };
+        for i in 0..n_elements {
+            dy_data[i] = ((n_elements - i) as f32) / 10.0;
+        }
+
+        let src_grad_ptr = unsafe { std::alloc::alloc(grad_layout) };
+        assert!(!src_grad_ptr.is_null());
+        src.grad = src_grad_ptr as *mut std::ffi::c_void;
+
+        // Need to set channels properly for GroupNorm
+        // GroupNorm normalizes across groups of channels
+        let channels = 4; // src.ne[src.n_dims() - 2]
+        let channel_size = 4; // src.ne[src.n_dims() - 1]
+                              // Set ne to match the shape that GroupNorm expects
+        src.ne[0] = channels as i64; // n_channels
+        src.ne[1] = channel_size as i64; // channel_size
+        src.ne[2] = 4; // batch dimension
+
+        execute_group_norm_back_generic(&mut dst, &src, 1e-5);
+
+        let result = unsafe { std::slice::from_raw_parts(src_grad_ptr as *const f32, n_elements) };
+        for &val in result {
+            assert!(val.is_finite(), "Gradient should be finite: {}", val);
+        }
+
+        unsafe {
+            std::alloc::dealloc(src_ptr, src_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(grad_ptr, grad_layout);
+        }
+        unsafe {
+            std::alloc::dealloc(src_grad_ptr, grad_layout);
+        }
     }
 }
