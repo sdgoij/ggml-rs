@@ -50,4 +50,5 @@ mod test_quantize_accuracy;
 pub mod test_opt;
 
 // Phase 12: Per-op backward gradient tests
+mod test_bwd;
 mod test_grad;
